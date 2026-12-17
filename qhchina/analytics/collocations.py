@@ -19,6 +19,7 @@ __all__ = [
     'cooc_matrix',
     'plot_collocates',
     'kwic',
+    'ngram_frequencies',
     'compare_collocates',
     'FilterOptions',
     'CoocMatrix',
@@ -1925,6 +1926,127 @@ def kwic(
 
     df = pd.DataFrame(results, columns=output_cols) if results else pd.DataFrame(columns=output_cols)
     return df
+
+
+def ngram_frequencies(
+    sentences: Iterable[list[str]],
+    n: int | tuple[int, int] = 2,
+    separator: str = '',
+    min_count: int = 1,
+    stopwords: Iterable[str] | None = None,
+    max_results: int | None = None,
+    return_type: str = "dataframe",
+) -> pd.DataFrame | list[dict]:
+    """
+    Count the n-grams (sequences of n consecutive tokens) in a corpus.
+
+    Produces a frequency list of word n-grams, also known as lexical bundles
+    or clusters, sorted from most to least frequent. N-grams are counted
+    within sentences and never cross sentence boundaries. With ``n=1`` this
+    is an ordinary word frequency list; with a range such as ``n=(1, 3)``,
+    n-grams of all lengths in the range are listed together.
+
+    Args:
+        sentences (Iterable[list[str]]): Iterable of tokenized sentences.
+        n (int | tuple[int, int]): Number of tokens per n-gram, or an inclusive
+            range ``(min_n, max_n)`` of lengths. Default is 2.
+        separator (str): String used to join the tokens of an n-gram in the
+            ``ngram`` column. Default ``""`` (direct concatenation). Use
+            ``" "`` to keep word boundaries visible.
+        min_count (int): Minimum frequency for an n-gram to be included.
+            Default is 1.
+        stopwords (Iterable[str] | None): Tokens to exclude. N-grams that
+            contain any of them are dropped. Default None.
+        max_results (int | None): Maximum number of n-grams to return (the
+            most frequent ones). None for no limit. Default None.
+        return_type (str): Return type.
+            - ``"dataframe"`` (default): return a pandas DataFrame.
+            - ``"list"``: return a ``list[dict]``.
+
+    Returns:
+        pd.DataFrame or list[dict] with columns/keys, sorted by descending
+        frequency (ties in alphabetical order):
+
+            - **ngram** (str): The n-gram joined by ``separator``.
+            - **tokens** (list[str]): The n-gram as a token list.
+            - **frequency** (int): Number of occurrences.
+            - **relative_frequency** (float): Frequency divided by the total
+              number of n-grams of the same length in the corpus (counted
+              before ``min_count`` and ``stopwords`` are applied).
+
+    Raises:
+        ValueError: If ``n`` is not a positive integer or a valid range, or
+            ``return_type`` is invalid.
+        TypeError: If ``sentences`` contains strings instead of token lists.
+
+    Example:
+        >>> from qhchina.analytics import ngram_frequencies
+        >>> sentences = [
+        ...     ["天", "下", "大", "乱"],
+        ...     ["天", "下", "为", "公"],
+        ... ]
+        >>> df = ngram_frequencies(sentences, n=2)
+        >>> df[["ngram", "frequency"]].head(2)
+          ngram  frequency
+        0    天下          2
+        1    下为          1
+        >>> rows = ngram_frequencies(sentences, n=2, min_count=2, return_type="list")
+        >>> rows[0]["ngram"], rows[0]["frequency"]
+        ('天下', 2)
+        >>> ngram_frequencies(sentences, n=(1, 2), min_count=2)["ngram"].tolist()
+        ['下', '天', '天下']
+    """
+    return_type = _resolve_return_type(return_type)
+    min_n, max_n = n if isinstance(n, tuple) and len(n) == 2 else (n, n)
+    if not (all(isinstance(size, int) and not isinstance(size, bool) for size in (min_n, max_n))
+            and 1 <= min_n <= max_n):
+        raise ValueError(
+            f"n must be a positive integer or a (min_n, max_n) tuple with "
+            f"1 <= min_n <= max_n, got {n!r}"
+        )
+
+    counts: Counter = Counter()
+    for sentence in sentences:
+        if isinstance(sentence, str):
+            raise TypeError(
+                "sentences must be an iterable of token lists, e.g. [['天', '下'], ...]; "
+                "got a string"
+            )
+        sentence = list(sentence)
+        for size in range(min_n, max_n + 1):
+            for i in range(len(sentence) - size + 1):
+                counts[tuple(sentence[i:i + size])] += 1
+
+    # Total number of n-grams of each length, for relative frequencies
+    totals: Counter = Counter()
+    for ngram, count in counts.items():
+        totals[len(ngram)] += count
+
+    stopword_set = set(stopwords) if stopwords else set()
+
+    output_cols = ['ngram', 'tokens', 'frequency', 'relative_frequency']
+    items = [
+        (ngram, count) for ngram, count in counts.items()
+        if count >= min_count and not stopword_set.intersection(ngram)
+    ]
+    items.sort(key=lambda item: (-item[1], item[0]))
+    if max_results is not None:
+        items = items[:max_results]
+
+    results = [
+        {
+            'ngram': separator.join(ngram),
+            'tokens': list(ngram),
+            'frequency': count,
+            'relative_frequency': count / totals[len(ngram)],
+        }
+        for ngram, count in items
+    ]
+
+    if return_type == "list":
+        return results
+
+    return pd.DataFrame(results, columns=output_cols) if results else pd.DataFrame(columns=output_cols)
 
 
 def compare_collocates(

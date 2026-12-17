@@ -308,6 +308,55 @@ class TestSplitIntoChunks:
         assert len(chunks) > 1
 
 
+class TestSplitIntoSentences:
+    """Tests for split_into_sentences."""
+
+    def test_basic_split_keeps_punctuation(self):
+        from qhchina.helpers import split_into_sentences
+        assert split_into_sentences("天下大乱。民不聊生！何以为生？") == [
+            "天下大乱。", "民不聊生！", "何以为生？"
+        ]
+
+    def test_trailing_text_without_punctuation(self):
+        from qhchina.helpers import split_into_sentences
+        assert split_into_sentences("天下大乱。民不聊生") == ["天下大乱。", "民不聊生"]
+
+    def test_closing_quotes_stay_with_sentence(self):
+        from qhchina.helpers import split_into_sentences
+        text = "他说：「好。」然后走了。她问：“真的吗？”"
+        assert split_into_sentences(text) == ["他说：「好。」", "然后走了。", "她问：“真的吗？”"]
+
+    def test_closing_marks_disabled(self):
+        from qhchina.helpers import split_into_sentences
+        assert split_into_sentences("他说：「好。」然后走了。", closing_marks="") == [
+            "他说：「好。", "」然后走了。"
+        ]
+
+    def test_strip_whitespace(self):
+        from qhchina.helpers import split_into_sentences
+        text = "天下大乱。\n  民不聊生。  "
+        assert split_into_sentences(text) == ["天下大乱。", "民不聊生。"]
+        assert split_into_sentences(text, strip=False) == ["天下大乱。", "\n  民不聊生。"]
+
+    def test_custom_pattern(self):
+        from qhchina.helpers import split_into_sentences
+        result = split_into_sentences("天下大乱；民不聊生。", sentence_end_pattern=r"([。；]+)")
+        assert result == ["天下大乱；", "民不聊生。"]
+
+    def test_empty_and_whitespace_text(self):
+        from qhchina.helpers import split_into_sentences
+        assert split_into_sentences("") == []
+        assert split_into_sentences("   \n ") == []
+
+    def test_segmenter_sentence_strategy_uses_splitter(self):
+        """The segmenters' 'sentence' strategy keeps closing marks with their sentence."""
+        from qhchina.preprocessing.segmentation import SegmentationWrapper
+        wrapper = SegmentationWrapper(strategy="sentence")
+        assert wrapper._split_into_sentences("他说：「好。」\n然后走了。") == [
+            "他说：「好。」", "然后走了。"
+        ]
+
+
 class TestDetectEncoding:
     """Tests for encoding detection function."""
     
@@ -633,6 +682,11 @@ class TestTopLevelImports:
     def test_import_find_shared_sequences(self):
         from qhchina import find_shared_sequences
         assert callable(find_shared_sequences)
+
+    def test_import_ngram_frequencies(self):
+        from qhchina import ngram_frequencies
+        from qhchina.analytics import ngram_frequencies as from_analytics
+        assert ngram_frequencies is from_analytics
 
     def test_import_from_analytics(self):
         from qhchina.analytics import kwic, compare_collocates, find_shared_sequences

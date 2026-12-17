@@ -1577,7 +1577,8 @@ class LDAGibbsSampler:
                      For t-SNE: perplexity, learning_rate, max_iter, etc.
                      For UMAP: n_neighbors, min_dist, metric, etc.
                      For PCA: whiten, svd_solver, tol, etc.
-                     For MDS: metric, max_iter, eps, etc.
+                     For MDS: n_init, max_iter, eps, etc. (any parameter of the installed
+                     scikit-learn version's MDS)
             
         Returns:
             2D coordinates array of shape (n_docs, 2) if format='static', None if format='html'
@@ -1640,12 +1641,13 @@ class LDAGibbsSampler:
             coords_2d = reducer.fit_transform(self.theta)
         
         elif method == 'mds':
+            import inspect
             from sklearn.manifold import MDS
             # Set default normalized_stress if not provided
             mds_kwargs = {'normalized_stress': 'auto', **kwargs}
-            # Filter to valid MDS parameters
-            valid_mds_params = ['metric', 'n_init', 'max_iter', 'verbose', 'eps', 
-                               'n_jobs', 'dissimilarity', 'normalized_stress']
+            # Filter to the parameters of the installed scikit-learn's MDS
+            # (1.10 renamed `metric`/`dissimilarity` to `metric_mds`/`metric`)
+            valid_mds_params = set(inspect.signature(MDS).parameters) - {'n_components', 'random_state'}
             mds_kwargs = {k: v for k, v in mds_kwargs.items() if k in valid_mds_params}
             reducer = MDS(n_components=2, random_state=random_state, **mds_kwargs)
             coords_2d = reducer.fit_transform(self.theta)
@@ -1827,8 +1829,8 @@ class LDAGibbsSampler:
                 legend_labels.append(f"{color_label} {int(c)}")
         
         # Create scatter plot with separate plots for each color to enable legend
-        import matplotlib.cm as cm
-        colormap = cm.get_cmap(cmap)
+        import matplotlib
+        colormap = matplotlib.colormaps[cmap] if isinstance(cmap, str) else cmap
         n_colors = len(unique_colors)
         
         # Plot non-highlighted points in gray if highlight is specified
@@ -1968,9 +1970,9 @@ class LDAGibbsSampler:
             })
         
         # Generate color palette
-        import matplotlib.cm as cm
+        import matplotlib
         n_colors = len(np.unique(colors))
-        colormap = cm.get_cmap('tab10')
+        colormap = matplotlib.colormaps['tab10']
         color_palette = [
             'rgb({},{},{})'.format(
                 int(colormap(i / n_colors)[0] * 255),

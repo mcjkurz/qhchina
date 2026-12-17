@@ -93,6 +93,35 @@ class TestLDATopics:
         probs = [p for _, p in topics]
         assert np.isclose(sum(probs), 1.0, rtol=0.1)
 
+    def test_visualize_documents_static(self, fitted_lda, tmp_path):
+        """Static document plot renders and saves (guards against removed matplotlib APIs)."""
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+
+        out = tmp_path / "docs.png"
+        fitted_lda.visualize_documents(format='static', filename=str(out))
+        plt.close('all')
+        assert out.exists() and out.stat().st_size > 0
+
+    def test_visualize_documents_html(self, fitted_lda, tmp_path):
+        """Interactive HTML document plot is written."""
+        out = tmp_path / "docs.html"
+        fitted_lda.visualize_documents(format='html', filename=str(out))
+        assert out.exists() and out.stat().st_size > 0
+
+    def test_visualize_documents_mds_kwargs(self, fitted_lda, tmp_path):
+        """MDS options are passed to the installed scikit-learn's MDS."""
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+
+        coords = fitted_lda.visualize_documents(
+            method='mds', n_init=1, max_iter=50, filename=str(tmp_path / "mds.png")
+        )
+        plt.close('all')
+        assert coords.shape == (fitted_lda.theta.shape[0], 2)
+
 
 class TestLDAInference:
     """Tests for LDA inference on new documents."""

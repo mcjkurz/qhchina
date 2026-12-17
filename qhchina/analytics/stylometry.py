@@ -26,7 +26,6 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from .cython_ext.statistics import batch_fisher_exact, batch_chi2, batch_log_likelihood
 from .vectors import cosine_similarity as _cosine_similarity, cosine_distance
-from ..config import resolve_seed
 from ..helpers.stats import validate_filters, apply_p_value_correction, VALID_CORRECTIONS
 
 logger = logging.getLogger("qhchina.analytics.stylometry")
@@ -398,7 +397,8 @@ class Stylometry:
             - 'eder_delta': Eder's Delta variant
         classifier (str): Classification method for authorship attribution:
             - 'delta': Delta-based nearest neighbor (default)
-            - 'svm': Support Vector Machine
+            - 'svm': Linear Support Vector Machine with calibrated probabilities.
+              Requires at least 2 documents per author.
         cull (float): Minimum document frequency ratio (0.0-1.0). N-grams appearing in
             fewer than cull*100% of documents are removed. Helps filter rare words.
             Default: None (no culling).
@@ -1121,22 +1121,34 @@ class Stylometry:
         return results[:k]
     
     def _fit_svm(self) -> None:
-        """Fit SVM classifier on current document vectors."""
+        """Fit a linear SVM with sigmoid (Platt) probability calibration.
+
+        Probabilities are calibrated with stratified cross-validation, using
+        up to 5 folds but never more than the number of documents of the
+        smallest author. The final SVM is refit on all documents.
+        """
         from sklearn.svm import SVC
-        
+        from sklearn.calibration import CalibratedClassifierCV
+
         X = np.array(self.document_vectors)
         y = np.array(self.document_labels)
-        unique_classes = np.unique(y)
+        unique_classes, class_counts = np.unique(y, return_counts=True)
         if len(unique_classes) < 2:
             raise ValueError(
                 "SVM classifier requires at least 2 classes/authors. "
                 f"Found {len(unique_classes)}: {unique_classes.tolist()}"
             )
-        
-        # SVM with probability=True for predict_proba
-        # Use global seed if set, otherwise use None for sklearn's default behavior
-        seed = resolve_seed(None)
-        self._svm_model = SVC(kernel='linear', probability=True, random_state=seed)
+        if class_counts.min() < 2:
+            single = unique_classes[class_counts < 2].tolist()
+            raise ValueError(
+                "SVM classifier requires at least 2 documents per author to "
+                f"calibrate probabilities. Authors with only one document: {single}"
+            )
+
+        n_folds = int(min(5, class_counts.min()))
+        self._svm_model = CalibratedClassifierCV(
+            SVC(kernel='linear'), method='sigmoid', cv=n_folds, ensemble=False
+        )
         self._svm_model.fit(X, y)
     
     def predict_author(

@@ -23,6 +23,7 @@ __all__ = [
     'BertSegmenter',
     'LLMSegmenter',
     'HanLPSegmenter',
+    'NgramSegmenter',
     'create_segmenter',
     'print_pos_tags',
     'POS_TAGS',
@@ -49,7 +50,9 @@ class SegmentationWrapper:
             - list[Tuple]: List of tuples like (word, freq, pos) or (word, freq)
             - dict[str, str]: Dictionary mapping words to POS tags (e.g., {'word': 'n'})
         sentence_end_pattern: Regular expression pattern for sentence endings (default: 
-            Chinese and English punctuation).
+            Chinese and English punctuation). Used by the 'sentence' strategy, which
+            splits with :func:`qhchina.helpers.split_into_sentences` (closing quotation
+            marks and brackets stay with the sentence they close).
     """
     
     # Valid filter keys
@@ -310,36 +313,19 @@ class SegmentationWrapper:
     
     def _split_into_sentences(self, text: str) -> list[str]:
         """Split text into sentences.
-        
+
+        Delegates to :func:`qhchina.helpers.texts.split_into_sentences`: closing
+        quotation marks and brackets stay with the sentence they close, and
+        surrounding whitespace is stripped.
+
         Args:
             text: Text to split into sentences
-            
+
         Returns:
             List of sentences
         """
-        # Simple Chinese sentence-ending punctuation pattern
-        sentence_end_pattern = self.sentence_end_pattern
-        
-        # Split by sentence-ending punctuation, but keep the punctuation
-        raw_splits = re.split(sentence_end_pattern, text)
-        
-        # Combine sentence content with its ending punctuation
-        sentences = []
-        i = 0
-        while i < len(raw_splits):
-            if i + 1 < len(raw_splits) and re.match(sentence_end_pattern, raw_splits[i+1]):
-                sentences.append(raw_splits[i] + raw_splits[i+1])
-                i += 2
-            else:
-                if raw_splits[i].strip():
-                    sentences.append(raw_splits[i])
-                i += 1
-        
-        # If no sentences were found, treat the whole text as one sentence
-        if not sentences and text.strip():
-            sentences = [text]
-        
-        return sentences
+        from qhchina.helpers.texts import split_into_sentences
+        return split_into_sentences(text, self.sentence_end_pattern)
     
     def _process_all_texts(self, texts: list[str]) -> list[list[str]]:
         """Process all text units and return results.
@@ -1636,13 +1622,160 @@ class HanLPSegmenter(SegmentationWrapper):
             return [self._filter_tokens(tokens) for tokens in tokenized]
 
 
+# Chinese characters: CJK Unified Ideographs (incl. Extensions A-H),
+# Compatibility Ideographs, and the ideographic zero 〇
+_HAN = "〇㐀-䶿一-鿿豈-﫿\U00020000-\U0003134f"
+
+# Units of non-dictionary text: runs of Chinese characters, other words
+# (letters/digits), whitespace, and any other single character (punctuation)
+_NGRAM_UNIT_RE = re.compile(
+    rf"(?P<han>[{_HAN}]+)|(?P<word>(?:(?![{_HAN}])[^\W_])+)|(?P<space>\s+)|(?P<other>.)",
+    re.DOTALL,
+)
+
+
+class NgramSegmenter(SegmentationWrapper):
+    """
+    Dictionary-free segmentation into overlapping character n-grams.
+
+    Runs of Chinese characters are cut into overlapping n-grams with a sliding
+    window: with the default ``n=1``, 天下大乱 → 天, 下, 大, 乱; with ``n=2``,
+    天下大乱 → 天下, 下大, 大乱. A run shorter than ``n`` is kept whole, so no
+    text is lost. Other words (Latin letters, digits) are kept as single tokens,
+    punctuation marks become single-character tokens, and whitespace is dropped.
+    N-grams never cross punctuation or whitespace.
+
+    Words in ``user_dict`` are matched first (longest match wins) and kept whole;
+    n-grams are built only from the text between them. Use it to keep names,
+    places, or titles intact (e.g. 司马光, 尚书省).
+
+    Needs no models or extra packages. Useful where trained segmenters fit the
+    material poorly, such as Classical Chinese, and as a baseline. With ``n > 1``
+    every character appears in several tokens, which inflates co-occurrence
+    counts in window-based methods (collocations, word embeddings).
+
+    Args:
+        n: Length of the character n-grams. Default is 1 (single characters).
+        **kwargs: Base class arguments forwarded to :class:`SegmentationWrapper`
+            (strategy, chunk_size, chunk_overlap, filters, user_dict, sentence_end_pattern).
+            Only the words of ``user_dict`` are used; frequencies and POS tags are
+            ignored. The ``excluded_pos`` filter is not supported.
+
+    Example:
+        >>> from qhchina.preprocessing import create_segmenter
+        >>> segmenter = create_segmenter(backend="ngram", user_dict=["司马光"])
+        >>> segmenter.segment("司马光砸缸。")
+        ['司马光', '砸', '缸', '。']
+        >>> create_segmenter(backend="ngram", n=2).segment("天下大乱")
+        ['天下', '下大', '大乱']
+    """
+
+    def __init__(self, n: int = 1, **kwargs):
+        super().__init__(**kwargs)
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise ValueError(f"n must be a positive integer, got {n!r}")
+        if self.filters['excluded_pos']:
+            raise ValueError(
+                "NgramSegmenter configuration error: excluded_pos is not supported "
+                "(n-grams carry no POS tags)"
+            )
+        self.n = n
+        self._load_user_dict()
+
+    def _load_user_dict(self):
+        """Collect user dictionary words for longest-match lookup."""
+        words = set()
+        for item in self._get_user_dict_as_list() or []:
+            word = item if isinstance(item, str) else str(item[0])
+            word = word.strip()
+            if word:
+                words.add(word)
+        self._user_words = words
+        # Candidate lengths, longest first, so the longest match wins
+        self._user_word_lengths = sorted({len(w) for w in words}, reverse=True)
+        if words:
+            logger.info(f"Loaded {len(words)} user dictionary words")
+
+    def reset_user_dict(self):
+        """Remove all user dictionary words."""
+        super().reset_user_dict()
+        self._user_words = set()
+        self._user_word_lengths = []
+
+    def _split_on_user_words(self, text: str):
+        """Yield ``(piece, is_user_word)`` pairs covering the text in order."""
+        if not self._user_words:
+            yield text, False
+            return
+
+        start = 0
+        i = 0
+        while i < len(text):
+            match = None
+            for length in self._user_word_lengths:
+                candidate = text[i:i + length]
+                if candidate in self._user_words:
+                    match = candidate
+                    break
+            if match is None:
+                i += 1
+                continue
+            if start < i:
+                yield text[start:i], False
+            yield match, True
+            i += len(match)
+            start = i
+        if start < len(text):
+            yield text[start:], False
+
+    def _ngrams(self, run: str) -> list[str]:
+        """Overlapping n-grams of a run of Chinese characters."""
+        if len(run) <= self.n:
+            return [run]
+        return [run[i:i + self.n] for i in range(len(run) - self.n + 1)]
+
+    def _tokenize(self, text: str) -> list[str]:
+        """Split one text unit into user words, n-grams, words, and punctuation."""
+        tokens = []
+        for piece, is_user_word in self._split_on_user_words(text):
+            if is_user_word:
+                tokens.append(piece)
+                continue
+            for match in _NGRAM_UNIT_RE.finditer(piece):
+                kind = match.lastgroup
+                if kind == 'han':
+                    tokens.extend(self._ngrams(match.group()))
+                elif kind != 'space':
+                    tokens.append(match.group())
+        return tokens
+
+    def _filter_tokens(self, tokens: list[str]) -> list[str]:
+        """Filter tokens based on filters."""
+        min_word_length = self.filters.get('min_word_length', 1)
+        stopwords = self.filters.get('stopwords', set())
+        return [token for token in tokens
+                if len(token) >= min_word_length
+                and token not in stopwords]
+
+    def _process_all_texts(self, texts: list[str]) -> list[list[str]]:
+        """Process all text units and return results.
+
+        Args:
+            texts: List of all text units to process
+
+        Returns:
+            List of lists of tokens, one list per text unit
+        """
+        return [self._filter_tokens(self._tokenize(text)) for text in texts]
+
+
 def create_segmenter(backend: str = "spacy", strategy: str = "document", chunk_size: int = 512,
                      chunk_overlap: float = 0.0,
                      sentence_end_pattern: str = r"([。！？\.!?……]+)", **kwargs) -> SegmentationWrapper:
     """Create a segmenter based on the specified backend.
     
     Args:
-        backend: The segmentation backend to use ('spacy', 'pkuseg', 'jieba', 'bert', 'llm', 'hanlp')
+        backend: The segmentation backend to use ('spacy', 'pkuseg', 'jieba', 'bert', 'llm', 'hanlp', 'ngram')
         strategy: Strategy to process texts ['line', 'sentence', 'chunk', 'document']
         chunk_size: Size of chunks when using 'chunk' strategy
         chunk_overlap: Fraction of overlap between consecutive chunks (0.0 to <1.0).
@@ -1661,6 +1794,7 @@ def create_segmenter(backend: str = "spacy", strategy: str = "document", chunk_s
                 - excluded_pos: Set of POS tags to exclude (for backends that support POS tagging)
             - retry_patience: (LLM backend only) Number of retry attempts for API calls (default 1)
             - timeout: (LLM backend only) Timeout in seconds for API calls (default 60.0)
+            - n: (n-gram backend only) Length of the character n-grams (default 1)
             - Other backend-specific arguments
         
     Returns:
@@ -1681,6 +1815,7 @@ def create_segmenter(backend: str = "spacy", strategy: str = "document", chunk_s
         "bert": BertSegmenter,
         "llm": LLMSegmenter,
         "hanlp": HanLPSegmenter,
+        "ngram": NgramSegmenter,
     }
     
     key = backend.lower()

@@ -578,6 +578,96 @@ class TestPKUSegmenter:
         segmenter.close()
 
 
+class TestNgramSegmenter:
+    """Tests for the dictionary-free n-gram segmenter."""
+
+    def test_bigrams(self):
+        from qhchina.preprocessing import NgramSegmenter
+        assert NgramSegmenter(n=2).segment("天下大乱") == ['天下', '下大', '大乱']
+
+    def test_default_is_single_characters(self):
+        from qhchina.preprocessing import NgramSegmenter, create_segmenter
+        assert NgramSegmenter().segment("天下大乱") == ['天', '下', '大', '乱']
+        assert create_segmenter(backend="ngram").segment("天下") == ['天', '下']
+
+    def test_short_run_kept_whole(self):
+        from qhchina.preprocessing import NgramSegmenter
+        assert NgramSegmenter(n=3).segment("天下。好") == ['天下', '。', '好']
+
+    def test_punctuation_whitespace_and_other_words(self):
+        from qhchina.preprocessing import NgramSegmenter
+        tokens = NgramSegmenter(n=2).segment("天下大乱，GPT4 模型 2024年！")
+        assert tokens == ['天下', '下大', '大乱', '，', 'GPT4', '模型', '2024', '年', '！']
+
+    def test_user_dict_words_kept_whole(self):
+        from qhchina.preprocessing import NgramSegmenter
+        segmenter = NgramSegmenter(n=2, user_dict=["司马光", "尚书省"])
+        assert segmenter.segment("司马光任尚书省官") == ['司马光', '任', '尚书省', '官']
+
+    def test_user_dict_longest_match_wins(self):
+        from qhchina.preprocessing import NgramSegmenter
+        segmenter = NgramSegmenter(n=2, user_dict=["尚书", "尚书省"])
+        assert segmenter.segment("尚书省") == ['尚书省']
+
+    def test_user_dict_formats(self):
+        from qhchina.preprocessing import NgramSegmenter
+        expected = ['司马光', '砸', '缸']
+        assert NgramSegmenter(user_dict=[("司马光", 10, "nr")]).segment("司马光砸缸") == expected
+        assert NgramSegmenter(user_dict={"司马光": "nr"}).segment("司马光砸缸") == expected
+        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, encoding='utf-8') as f:
+            f.write("司马光 10 nr\n")
+            path = f.name
+        try:
+            assert NgramSegmenter(user_dict=path).segment("司马光砸缸") == expected
+        finally:
+            os.unlink(path)
+
+    def test_reset_user_dict(self):
+        from qhchina.preprocessing import NgramSegmenter
+        segmenter = NgramSegmenter(n=2, user_dict=["司马光"])
+        segmenter.reset_user_dict()
+        assert segmenter.segment("司马光") == ['司马', '马光']
+
+    def test_filters(self):
+        from qhchina.preprocessing import NgramSegmenter
+        segmenter = NgramSegmenter(n=1, filters={'stopwords': ['之'], 'min_word_length': 1})
+        assert segmenter.segment("天下之大") == ['天', '下', '大']
+        segmenter = NgramSegmenter(n=2, filters={'min_word_length': 2})
+        assert segmenter.segment("天下。") == ['天下']
+
+    def test_sentence_strategy_keeps_closing_quotes(self):
+        from qhchina.preprocessing import NgramSegmenter
+        segmenter = NgramSegmenter(strategy="sentence")
+        assert segmenter.segment("他说：「好。」然后走了。") == [
+            ['他', '说', '：', '「', '好', '。', '」'], ['然', '后', '走', '了', '。']
+        ]
+
+    def test_sentence_strategy(self):
+        from qhchina.preprocessing import create_segmenter
+        segmenter = create_segmenter(backend="ngram", n=2, strategy="sentence")
+        assert segmenter.segment("天下大乱。民不聊生！") == [
+            ['天下', '下大', '大乱', '。'], ['民不', '不聊', '聊生', '！']
+        ]
+
+    def test_empty_text(self):
+        from qhchina.preprocessing import NgramSegmenter
+        assert NgramSegmenter().segment("") == []
+
+    def test_invalid_configuration(self):
+        from qhchina.preprocessing import NgramSegmenter
+        with pytest.raises(ValueError, match="n must be a positive integer"):
+            NgramSegmenter(n=0)
+        with pytest.raises(ValueError, match="excluded_pos is not supported"):
+            NgramSegmenter(filters={'excluded_pos': ['n']})
+
+    def test_all_segmenters_exported(self):
+        import qhchina.preprocessing as preprocessing
+        from qhchina.preprocessing import segmentation
+        for name in ('PKUSegmenter', 'HanLPSegmenter', 'NgramSegmenter'):
+            assert name in preprocessing.__all__
+            assert getattr(preprocessing, name) is getattr(segmentation, name)
+
+
 class TestCreateSegmenter:
     """Tests for the create_segmenter factory function."""
     

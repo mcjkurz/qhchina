@@ -594,6 +594,25 @@ class TestStylometryPredictionSVM:
         with pytest.raises(ValueError, match="requires at least 2 classes/authors"):
             stylo.predict(list("测试文本"), classifier='svm')
 
+    def test_predict_svm_single_document_author_raises_clear_error(self):
+        """SVM calibration needs at least 2 documents for every author."""
+        from qhchina.analytics.stylometry import Stylometry
+
+        corpus = {
+            "author_a": [list("我在年青时候也曾经做过许多梦"), list("后来大半忘却了但自己也并不以为可惜")],
+            "author_b": [list("有时也不免使人寂寞使精神的丝缕还牵着已逝的时光")],
+        }
+        stylo = Stylometry(n_features=10, classifier='svm')
+        stylo.fit_transform(corpus)
+
+        with pytest.raises(ValueError, match="only one document: \\['author_b'\\]"):
+            stylo.predict(list("测试文本"), classifier='svm')
+
+    def test_predict_svm_probabilities_sum_to_one(self, fitted_stylo_svm):
+        """Calibrated SVM probabilities over all authors sum to 1."""
+        results = fitted_stylo_svm.predict(list("我在年青时候也曾经做过许多梦"), k=2, classifier='svm')
+        assert sum(prob for _, prob in results) == pytest.approx(1.0)
+
 
 class TestStylometryBootstrap:
     """Tests for bootstrap prediction."""

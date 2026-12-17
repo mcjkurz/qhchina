@@ -1924,6 +1924,78 @@ class TestKwic:
         assert row['right_tokens'] == ['乱', '之']
 
 
+class TestNgramFrequencies:
+    """Tests for ngram_frequencies."""
+
+    SENTENCES = [["天", "下", "大", "乱"], ["天", "下", "为", "公"]]
+
+    def test_bigram_counts_and_order(self):
+        from qhchina.analytics import ngram_frequencies
+        df = ngram_frequencies(self.SENTENCES, n=2)
+        assert list(df.columns) == ['ngram', 'tokens', 'frequency', 'relative_frequency']
+        assert df['ngram'].tolist() == ['天下', '下为', '下大', '为公', '大乱']
+        assert df['frequency'].tolist() == [2, 1, 1, 1, 1]
+        assert df['relative_frequency'].iloc[0] == pytest.approx(2 / 6)
+        assert df['tokens'].iloc[0] == ['天', '下']
+
+    def test_ngrams_do_not_cross_sentences(self):
+        from qhchina.analytics import ngram_frequencies
+        rows = ngram_frequencies(self.SENTENCES, n=2, return_type="list")
+        assert '乱天' not in {row['ngram'] for row in rows}
+
+    def test_unigrams_are_word_frequencies(self):
+        from qhchina.analytics import ngram_frequencies
+        rows = ngram_frequencies(self.SENTENCES, n=1, return_type="list")
+        assert sum(row['frequency'] for row in rows) == 8
+        assert rows[0]['ngram'] in ('天', '下')
+
+    def test_range_of_lengths(self):
+        from qhchina.analytics import ngram_frequencies
+        df = ngram_frequencies(self.SENTENCES, n=(1, 2), min_count=2)
+        assert df['ngram'].tolist() == ['下', '天', '天下']
+        # Relative frequencies are per n-gram length
+        rel = dict(zip(df['ngram'], df['relative_frequency']))
+        assert rel['天'] == pytest.approx(2 / 8)
+        assert rel['天下'] == pytest.approx(2 / 6)
+        all_rows = ngram_frequencies(self.SENTENCES, n=(1, 3), return_type="list")
+        assert {len(row['tokens']) for row in all_rows} == {1, 2, 3}
+        assert ngram_frequencies(self.SENTENCES, n=(2, 2)).equals(ngram_frequencies(self.SENTENCES, n=2))
+
+    def test_separator(self):
+        from qhchina.analytics import ngram_frequencies
+        df = ngram_frequencies([["北京", "天安门", "广场"]], n=2, separator=" ")
+        assert df['ngram'].tolist() == ['北京 天安门', '天安门 广场']
+
+    def test_min_count_stopwords_and_max_results(self):
+        from qhchina.analytics import ngram_frequencies
+        assert ngram_frequencies(self.SENTENCES, n=2, min_count=2)['ngram'].tolist() == ['天下']
+        df = ngram_frequencies(self.SENTENCES, n=2, stopwords=['下'])
+        assert df['ngram'].tolist() == ['为公', '大乱']
+        assert len(ngram_frequencies(self.SENTENCES, n=2, max_results=3)) == 3
+
+    def test_sentences_shorter_than_n_and_empty_corpus(self):
+        from qhchina.analytics import ngram_frequencies
+        df = ngram_frequencies([["天"], []], n=2)
+        assert df.empty
+        assert list(df.columns) == ['ngram', 'tokens', 'frequency', 'relative_frequency']
+        assert ngram_frequencies([], n=2, return_type="list") == []
+
+    def test_accepts_generator(self):
+        from qhchina.analytics import ngram_frequencies
+        df = ngram_frequencies((s for s in self.SENTENCES), n=2)
+        assert df['frequency'].sum() == 6
+
+    def test_invalid_inputs(self):
+        from qhchina.analytics import ngram_frequencies
+        for bad_n in (0, (2, 1), (0, 2), (1, 2, 3), 1.5, True):
+            with pytest.raises(ValueError, match="n must be a positive integer"):
+                ngram_frequencies(self.SENTENCES, n=bad_n)
+        with pytest.raises(TypeError, match="iterable of token lists"):
+            ngram_frequencies(["天下大乱"], n=2)
+        with pytest.raises(ValueError, match="return_type"):
+            ngram_frequencies(self.SENTENCES, return_type="csv")
+
+
 # =============================================================================
 # CoocMatrix.sum() and .to_ppmi() Tests
 # =============================================================================

@@ -10,7 +10,7 @@
 | `qhchina/analytics/` | Core analytics (LDA, Word2Vec, stylometry, collocations) |
 | `qhchina/analytics/embeddings/` | Word2Vec models (base, temporal referencing, dynamic) |
 | `qhchina/analytics/cython_ext/` | Cython extensions (`.pyx`) for performance |
-| `qhchina/preprocessing/` | Text segmentation (spaCy, Jieba, BERT, LLM backends) |
+| `qhchina/preprocessing/` | Text segmentation (spaCy, Jieba, pkuseg, HanLP, BERT, LLM, n-gram backends) |
 | `qhchina/helpers/` | Utilities (fonts, text loading, stopwords) |
 | `tests/` | Pytest test suite |
 

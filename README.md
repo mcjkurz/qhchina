@@ -4,7 +4,7 @@ A Python toolkit for computational analysis of Chinese texts in humanities resea
 
 ## Modules
 
-- **Preprocessing**: Chinese text segmentation with multiple backends (spaCy, Jieba, BERT, LLM), plus normalization helpers.
+- **Preprocessing**: Chinese text segmentation with multiple backends (spaCy, Jieba, pkuseg, HanLP, BERT, LLM, dictionary-free n-grams), plus sentence splitting and normalization helpers.
 - **Analytics**: Core analysis tools including:
   - **Word Embeddings**: `Word2Vec`, `TempRefWord2Vec`, `DynamicWord2Vec`, and `GloVe`.
   - **Topic Modeling**: `LDAGibbsSampler` with Gibbs sampling and Cython acceleration.

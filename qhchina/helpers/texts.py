@@ -1,4 +1,5 @@
 import logging
+import re
 from collections import Counter
 from collections.abc import Generator, Iterable
 from pathlib import Path
@@ -13,6 +14,7 @@ __all__ = [
     'load_stopwords',
     'get_stopword_languages',
     'split_into_chunks',
+    'split_into_sentences',
     'download_corpus',
     'download_file',
     'list_remote_corpora',
@@ -422,8 +424,79 @@ def split_into_chunks(sequence, chunk_size, overlap=0.0):
         else:
             chunks.append(sequence[i:end])
             i += stride
-        
+
     return chunks
+
+def split_into_sentences(text: str,
+                         sentence_end_pattern: str = r"([。！？\.!?……]+)",
+                         closing_marks: str = "」』”’）)》〉】〕",
+                         strip: bool = True) -> list[str]:
+    """
+    Split text into sentences at sentence-ending punctuation.
+
+    Each sentence keeps its ending punctuation. Closing quotation marks and
+    brackets that directly follow the punctuation stay with the sentence they
+    close, so ``他说：「好。」然后走了。`` splits into ``他说：「好。」`` and
+    ``然后走了。``. Text after the last punctuation mark becomes a final sentence.
+
+    Args:
+        text (str): The text to split.
+        sentence_end_pattern (str): Regular expression matching sentence endings.
+            Wrap it in a capturing group to keep the punctuation in the sentences.
+            Default matches runs of Chinese and Western full stops, exclamation
+            and question marks, and ellipses. To split at clause level, add more
+            marks, e.g. ``r"([。！？；;]+)"``.
+        closing_marks (str): Characters moved from the start of a sentence to
+            the end of the previous one. Use ``""`` to disable.
+        strip (bool): If True (default), strip surrounding whitespace from each
+            sentence and drop empty sentences.
+
+    Returns:
+        list[str]: The sentences, in order. Empty if the text is empty.
+
+    Example:
+        >>> from qhchina.helpers import split_into_sentences
+        >>> split_into_sentences("他说：「好。」然后走了。天黑了")
+        ['他说：「好。」', '然后走了。', '天黑了']
+    """
+    if not text:
+        return []
+
+    # Split by sentence-ending punctuation, but keep the punctuation
+    raw_splits = re.split(sentence_end_pattern, text)
+
+    # Combine sentence content with its ending punctuation
+    sentences = []
+    i = 0
+    while i < len(raw_splits):
+        if i + 1 < len(raw_splits) and re.match(sentence_end_pattern, raw_splits[i+1]):
+            sentences.append(raw_splits[i] + raw_splits[i+1])
+            i += 2
+        else:
+            if raw_splits[i].strip():
+                sentences.append(raw_splits[i])
+            i += 1
+
+    # If no sentences were found, treat the whole text as one sentence
+    if not sentences and text.strip():
+        sentences = [text]
+
+    # Attach closing marks at the start of a sentence to the previous sentence
+    if closing_marks:
+        attached = []
+        for sentence in sentences:
+            rest = sentence.lstrip(closing_marks)
+            if attached and len(rest) < len(sentence):
+                attached[-1] += sentence[:len(sentence) - len(rest)]
+                sentence = rest
+            if sentence.strip() or not attached:
+                attached.append(sentence)
+        sentences = attached
+
+    if strip:
+        sentences = [s.strip() for s in sentences if s.strip()]
+
+    return sentences
 
 def download_corpus(name: str, parent_dir: str | None = None, show_progress: bool = True) -> None:
     """

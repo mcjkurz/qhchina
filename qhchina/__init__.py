@@ -70,6 +70,7 @@ from .analytics import (
     type_token_ratio,
     mattr,
     kwic,
+    ngram_frequencies,
     compare_collocates,
     find_shared_sequences,
 )
