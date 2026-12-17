@@ -53,6 +53,21 @@ class SegmentationWrapper:
             Chinese and English punctuation). Used by the 'sentence' strategy, which
             splits with :func:`qhchina.helpers.split_into_sentences` (closing quotation
             marks and brackets stay with the sentence they close).
+
+    Example:
+        Most users create segmenters with :func:`create_segmenter`. To add your own
+        backend, subclass ``SegmentationWrapper`` and implement ``_process_all_texts``;
+        strategies (line, sentence, chunk, document) then work automatically:
+
+        >>> from qhchina.preprocessing import SegmentationWrapper
+        >>> class WhitespaceSegmenter(SegmentationWrapper):
+        ...     # Splits text that is already separated by spaces
+        ...     def _process_all_texts(self, texts):
+        ...         stopwords = self.filters["stopwords"]
+        ...         return [[w for w in text.split() if w not in stopwords] for text in texts]
+        >>> segmenter = WhitespaceSegmenter(strategy="line", filters={"stopwords": {"之"}})
+        >>> segmenter.segment("青崖 之 下 有 废寺\\n画师 不 言 姓名")
+        [['青崖', '下', '有', '废寺'], ['画师', '不', '言', '姓名']]
     """
     
     # Valid filter keys
@@ -212,7 +227,30 @@ class SegmentationWrapper:
                 logger.warning(f"Failed to clean up temporary file {temp_path}: {str(e)}")
     
     def close(self):
-        """Clean up resources. Call this when done with the segmenter."""
+        """
+        Clean up resources. Call this when done with the segmenter.
+
+        Example:
+            A ``user_dict`` given as a list or dict is written to a temporary file;
+            ``close()`` deletes it. Using the segmenter as a context manager calls
+            ``close()`` automatically:
+
+            >>> from qhchina.preprocessing import JiebaSegmenter
+            >>> text = "云栖镇的茶农天不亮就上山了。雾气还没散，采茶的歌声已经从山腰传来。"
+            >>> with JiebaSegmenter(user_dict=["山腰传来"]) as segmenter:
+            ...     tokens = segmenter.segment(text)
+            >>> tokens[-3:]
+            ['从', '山腰传来', '。']
+
+            The explicit form is equivalent (and safe to call more than once):
+
+            >>> segmenter.close()
+
+            Closing does not unload the words from Jieba's global dictionary; use
+            ``reset_user_dict()`` for that:
+
+            >>> segmenter.reset_user_dict()
+        """
         self._cleanup_temp_files()
     
     def reset_user_dict(self):
@@ -220,6 +258,20 @@ class SegmentationWrapper:
         
         This clears any custom words that were added via user_dict.
         Subclasses should override this method to implement backend-specific reset logic.
+
+        Example:
+            Each backend extends this method to unload its own dictionary. For example,
+            with the n-gram backend:
+
+            >>> from qhchina.preprocessing import create_segmenter
+            >>> segmenter = create_segmenter(backend="ngram", user_dict=["云栖镇", "茶农"])
+            >>> segmenter.segment("云栖镇的茶农")
+            ['云栖镇', '的', '茶农']
+            >>> segmenter.reset_user_dict()
+            >>> segmenter.user_dict is None
+            True
+            >>> segmenter.segment("云栖镇的茶农")
+            ['云', '栖', '镇', '的', '茶', '农']
         """
         self._cleanup_temp_files()
         self.user_dict = None
@@ -248,6 +300,26 @@ class SegmentationWrapper:
             If strategy is 'document': A single list of tokens
             If strategy is 'line', 'sentence', or 'chunk': A list of lists, where each inner list
             contains tokens for a line, sentence, or chunk respectively
+
+        Example:
+            Every backend shares this method. With the Jieba backend, the default
+            ``strategy="document"`` returns one flat token list, while ``"sentence"``,
+            ``"line"`` and ``"chunk"`` return one list per unit:
+
+            >>> from qhchina.preprocessing import create_segmenter
+            >>> text = "云栖镇的茶农天不亮就上山了。雾气还没散，采茶的歌声已经从山腰传来。"
+            >>> create_segmenter(backend="jieba").segment(text)[:8]
+            ['云栖镇', '的', '茶农', '天不亮', '就', '上山', '了', '。']
+            >>> sentences = create_segmenter(backend="jieba", strategy="sentence").segment(text)
+            >>> len(sentences)
+            2
+            >>> sentences[1]
+            ['雾气', '还', '没散', '，', '采茶', '的', '歌声', '已经', '从', '山腰', '传来', '。']
+            >>> segmenter = create_segmenter(
+            ...     backend="jieba", filters={"stopwords": ["的", "了", "就", "还", "。", "，"]}
+            ... )
+            >>> segmenter.segment(text)
+            ['云栖镇', '茶农', '天不亮', '上山', '雾气', '没散', '采茶', '歌声', '已经', '从', '山腰', '传来']
         """
         # Split text based on the strategy
         units = self._split_text_by_strategy(text)
@@ -359,6 +431,21 @@ class SpacySegmenter(SegmentationWrapper):
             Default is 100000 characters (~100KB). Set to None to disable chunking.
         **kwargs: Base class arguments forwarded to :class:`SegmentationWrapper`
             (strategy, chunk_size, chunk_overlap, filters, user_dict, sentence_end_pattern).
+
+    Example:
+        >>> from qhchina.preprocessing import SpacySegmenter
+        >>> text = "云栖镇的茶农天不亮就上山了。雾气还没散，采茶的歌声已经从山腰传来。"
+        >>> segmenter = SpacySegmenter(disable=["ner", "lemmatizer"], strategy="sentence")
+        >>> for sentence in segmenter.segment(text):
+        ...     print(sentence)
+        ['云栖镇', '的', '茶农', '天', '不', '亮', '就', '上山', '了', '。']
+        ['雾气', '还', '没', '散', '，', '采茶', '的', '歌声', '已经', '从', '山腰', '传来', '。']
+
+        Filter by universal POS tags, here punctuation and particles:
+
+        >>> segmenter = SpacySegmenter(filters={"excluded_pos": ["PUNCT", "PART"]})
+        >>> segmenter.segment(text)
+        ['云栖镇', '茶农', '天', '不', '亮', '就', '上山', '雾气', '还', '没', '散', '采茶', '歌声', '已经', '从', '山腰', '传来']
     """
     
     def __init__(self, model_name: str = "zh_core_web_sm", 
@@ -558,6 +645,18 @@ class PKUSegmenter(SegmentationWrapper):
         pos_tagging: Whether to include POS tagging in segmentation.
         **kwargs: Base class arguments forwarded to :class:`SegmentationWrapper`
             (strategy, chunk_size, chunk_overlap, filters, user_dict, sentence_end_pattern).
+
+    Example:
+        >>> from qhchina.preprocessing import PKUSegmenter
+        >>> text = "云栖镇的茶农天不亮就上山了。雾气还没散，采茶的歌声已经从山腰传来。"
+        >>> PKUSegmenter().segment(text)
+        ['云栖镇', '的', '茶农', '天', '不', '亮', '就', '上山', '了', '。', '雾气', '还', '没', '散', '，', '采茶', '的', '歌声', '已经', '从', '山腰', '传来', '。']
+
+        Remove punctuation (``w``) and particles (``u``) by POS tag:
+
+        >>> segmenter = PKUSegmenter(pos_tagging=True, filters={"excluded_pos": ["w", "u"]})
+        >>> segmenter.segment(text)
+        ['云栖镇', '茶农', '天', '不', '亮', '就', '上山', '了', '雾气', '还', '没', '散', '采茶', '歌声', '已经', '从', '山腰', '传来']
     """
     
     def __init__(self, 
@@ -729,6 +828,24 @@ class JiebaSegmenter(SegmentationWrapper):
         pos_tagging: Whether to include POS tagging in segmentation.
         **kwargs: Base class arguments forwarded to :class:`SegmentationWrapper`
             (strategy, chunk_size, chunk_overlap, filters, user_dict, sentence_end_pattern).
+
+    Example:
+        >>> from qhchina.preprocessing import JiebaSegmenter
+        >>> text = "云栖镇的茶农天不亮就上山了。雾气还没散，采茶的歌声已经从山腰传来。"
+        >>> JiebaSegmenter().segment(text)
+        ['云栖镇', '的', '茶农', '天不亮', '就', '上山', '了', '。', '雾气', '还', '没散', '，', '采茶', '的', '歌声', '已经', '从', '山腰', '传来', '。']
+
+        With POS tagging, tokens can be filtered by part of speech. Give user
+        dictionary words a tag: untagged words get the tag ``x``, the same tag
+        as punctuation, and are removed along with it:
+
+        >>> segmenter = JiebaSegmenter(
+        ...     pos_tagging=True,
+        ...     user_dict={"云栖镇": "ns", "茶农": "n"},
+        ...     filters={"excluded_pos": ["x", "uj", "ul", "d"]},
+        ... )
+        >>> segmenter.segment(text)
+        ['云栖镇', '茶农', '天', '不亮', '上山', '雾气', '没散', '采茶', '歌声', '从', '山腰', '传来']
     """
     
     def __init__(self, 
@@ -774,6 +891,20 @@ class JiebaSegmenter(SegmentationWrapper):
         
         This reinitializes Jieba, clearing any custom words that were added.
         Note: Jieba uses a global state, so this affects all JiebaSegmenter instances.
+
+        Example:
+            Continuing the class example above. Jieba keeps one global dictionary, so
+            words loaded by one segmenter are visible to every other, and a reset
+            removes them for all of them:
+
+            >>> text = "云栖镇的茶农天不亮就上山了。雾气还没散，采茶的歌声已经从山腰传来。"
+            >>> custom = JiebaSegmenter(user_dict=["雾气还没散"])
+            >>> plain = JiebaSegmenter()
+            >>> plain.segment(text)[8:10]
+            ['雾气还没散', '，']
+            >>> custom.reset_user_dict()
+            >>> plain.segment(text)[8:12]
+            ['雾气', '还', '没散', '，']
         """
         # Clean up temp files first
         self._cleanup_temp_files()
@@ -898,6 +1029,19 @@ class BertSegmenter(SegmentationWrapper):
             the text is longer than this, it will be split into chunks.
         **kwargs: Base class arguments forwarded to :class:`SegmentationWrapper`
             (strategy, chunk_size, chunk_overlap, filters, user_dict, sentence_end_pattern).
+
+    Example:
+        The model must be fine-tuned for Chinese word segmentation as token
+        classification; a plain pretrained BERT will not segment. Replace the
+        path below with such a model (a local directory or a Hugging Face name):
+
+        >>> from qhchina.preprocessing import BertSegmenter
+        >>> segmenter = BertSegmenter(
+        ...     model_name="path/to/your-cws-bert-model",
+        ...     tagging_scheme="bmes",
+        ...     strategy="sentence",
+        ... )
+        >>> segmenter.segment("云栖镇的茶农天不亮就上山了。雾气还没散。")
     """
     
     # Predefined tagging schemes
@@ -1203,6 +1347,21 @@ class LLMSegmenter(SegmentationWrapper):
         timeout: Timeout in seconds for API calls (default 60.0). Set to None for no timeout.
         **kwargs: Base class arguments forwarded to :class:`SegmentationWrapper`
             (strategy, chunk_size, chunk_overlap, filters, user_dict, sentence_end_pattern).
+
+    Example:
+        Works with any OpenAI-compatible API. Keep the key out of your code,
+        for example in an environment variable:
+
+        >>> import os
+        >>> from qhchina.preprocessing import LLMSegmenter
+        >>> segmenter = LLMSegmenter(
+        ...     api_key=os.environ["OPENAI_API_KEY"],
+        ...     model="your-model-name",          # any chat model the endpoint serves
+        ...     endpoint="https://api.openai.com/v1",
+        ...     temperature=0,
+        ...     strategy="sentence",
+        ... )
+        >>> segmenter.segment("崖下旧有画师居之，不知其姓名。或曰前朝之遗民也。")
     """
     
     DEFAULT_PROMPT = """
@@ -1697,7 +1856,20 @@ class NgramSegmenter(SegmentationWrapper):
             logger.info(f"Loaded {len(words)} user dictionary words")
 
     def reset_user_dict(self):
-        """Remove all user dictionary words."""
+        """
+        Remove all user dictionary words.
+
+        Example:
+            Continuing the class example above, user words are kept whole between the
+            n-grams until the dictionary is reset:
+
+            >>> segmenter = create_segmenter(backend="ngram", n=2, user_dict=["青崖", "古寺"])
+            >>> segmenter.segment("画师住在青崖下的古寺里")
+            ['画师', '师住', '住在', '青崖', '下的', '古寺', '里']
+            >>> segmenter.reset_user_dict()
+            >>> segmenter.segment("画师住在青崖下的古寺里")
+            ['画师', '师住', '住在', '在青', '青崖', '崖下', '下的', '的古', '古寺', '寺里']
+        """
         super().reset_user_dict()
         self._user_words = set()
         self._user_word_lengths = []
@@ -1802,6 +1974,41 @@ def create_segmenter(backend: str = "spacy", strategy: str = "document", chunk_s
         
     Raises:
         ValueError: If the specified backend is not supported
+
+    Example:
+        >>> from qhchina.preprocessing import create_segmenter
+        >>> from qhchina.helpers import load_stopwords
+        >>> text = "云栖镇的茶农天不亮就上山了。雾气还没散，采茶的歌声已经从山腰传来！"
+
+        Split into sentences first, then segment each one:
+
+        >>> segmenter = create_segmenter("jieba", strategy="sentence")
+        >>> for sentence in segmenter.segment(text):
+        ...     print(sentence)
+        ['云栖镇', '的', '茶农', '天不亮', '就', '上山', '了', '。']
+        ['雾气', '还', '没散', '，', '采茶', '的', '歌声', '已经', '从', '山腰', '传来', '！']
+
+        For poetry, segment line by line, keep names from a user dictionary,
+        and drop stopwords and single characters:
+
+        >>> poem = "青崖云未散\\n古寺磬声寒\\n画师不留姓\\n春茶满竹篮"
+        >>> segmenter = create_segmenter(
+        ...     "jieba",
+        ...     strategy="line",
+        ...     user_dict=["青崖", "竹篮"],
+        ...     filters={"stopwords": load_stopwords("zh_sim"), "min_word_length": 2},
+        ... )
+        >>> segmenter.segment(poem)
+        [['青崖', '云未散'], ['古寺', '声寒'], ['画师', '不留'], ['春茶', '竹篮']]
+
+        Character bigrams need no dictionary or model at all:
+
+        >>> for line in create_segmenter("ngram", n=2, strategy="line").segment(poem):
+        ...     print(line)
+        ['青崖', '崖云', '云未', '未散']
+        ['古寺', '寺磬', '磬声', '声寒']
+        ['画师', '师不', '不留', '留姓']
+        ['春茶', '茶满', '满竹', '竹篮']
     """
     kwargs['strategy'] = strategy
     kwargs['chunk_size'] = chunk_size

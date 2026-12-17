@@ -180,6 +180,29 @@ class CoocMatrix:
         
         Returns:
             Co-occurrence count, or default if not found.
+
+        Example:
+            The class example above uses a placeholder corpus, so this one is
+            self-contained: four short invented sentences, with the vocabulary limited
+            to five words (note that the vocabulary is stored in sorted order):
+
+            >>> from qhchina.analytics import cooc_matrix
+            >>> docs = [
+            ...     ["画师", "在", "古寺", "喝", "茶"],
+            ...     ["渡船", "沿", "河", "运", "茶"],
+            ...     ["画师", "坐", "渡船", "过", "河"],
+            ...     ["古寺", "钟声", "传", "过", "河"],
+            ... ]
+            >>> matrix = cooc_matrix(docs, horizon=2, vocab=["画师", "古寺", "茶", "河", "渡船"])
+            >>> matrix.vocab
+            ['古寺', '河', '渡船', '画师', '茶']
+
+            >>> matrix.get("河", "渡船")
+            2
+            >>> matrix.get("画师", "钟声")              # 钟声 is not in the vocabulary
+            0
+            >>> matrix.get("画师", "青崖", default=None) is None
+            True
         """
         try:
             return self[row_key, col_key]
@@ -194,6 +217,29 @@ class CoocMatrix:
         
         Returns:
             2D numpy array of shape (vocab_size, vocab_size).
+
+        Example:
+            The class example above uses a placeholder corpus, so this one is
+            self-contained: four short invented sentences, with the vocabulary limited
+            to five words (note that the vocabulary is stored in sorted order):
+
+            >>> from qhchina.analytics import cooc_matrix
+            >>> docs = [
+            ...     ["画师", "在", "古寺", "喝", "茶"],
+            ...     ["渡船", "沿", "河", "运", "茶"],
+            ...     ["画师", "坐", "渡船", "过", "河"],
+            ...     ["古寺", "钟声", "传", "过", "河"],
+            ... ]
+            >>> matrix = cooc_matrix(docs, horizon=2, vocab=["画师", "古寺", "茶", "河", "渡船"])
+            >>> matrix.vocab
+            ['古寺', '河', '渡船', '画师', '茶']
+
+            >>> matrix.to_dense()
+            array([[0, 0, 0, 1, 1],
+                   [0, 0, 2, 0, 1],
+                   [0, 2, 0, 1, 0],
+                   [1, 0, 1, 0, 0],
+                   [1, 1, 0, 0, 0]])
         """
         return self._matrix.toarray()
     
@@ -205,6 +251,30 @@ class CoocMatrix:
         
         Returns:
             DataFrame with vocabulary words as both index and columns.
+
+        Example:
+            The class example above uses a placeholder corpus, so this one is
+            self-contained: four short invented sentences, with the vocabulary limited
+            to five words (note that the vocabulary is stored in sorted order):
+
+            >>> from qhchina.analytics import cooc_matrix
+            >>> docs = [
+            ...     ["画师", "在", "古寺", "喝", "茶"],
+            ...     ["渡船", "沿", "河", "运", "茶"],
+            ...     ["画师", "坐", "渡船", "过", "河"],
+            ...     ["古寺", "钟声", "传", "过", "河"],
+            ... ]
+            >>> matrix = cooc_matrix(docs, horizon=2, vocab=["画师", "古寺", "茶", "河", "渡船"])
+            >>> matrix.vocab
+            ['古寺', '河', '渡船', '画师', '茶']
+
+            >>> matrix.to_dataframe()
+                古寺  河  渡船  画师  茶
+            古寺   0  0   0   1  1
+            河    0  0   2   0  1
+            渡船   0  2   0   1  0
+            画师   1  0   1   0  0
+            茶    1  1   0   0  0
         """
         return pd.DataFrame(
             self._matrix.toarray(),
@@ -255,6 +325,27 @@ class CoocMatrix:
         
         Returns:
             int for total sum, or 1-D numpy array of shape ``(V,)``.
+
+        Example:
+            The class example above uses a placeholder corpus, so this one is
+            self-contained: four short invented sentences, with the vocabulary limited
+            to five words (note that the vocabulary is stored in sorted order):
+
+            >>> from qhchina.analytics import cooc_matrix
+            >>> docs = [
+            ...     ["画师", "在", "古寺", "喝", "茶"],
+            ...     ["渡船", "沿", "河", "运", "茶"],
+            ...     ["画师", "坐", "渡船", "过", "河"],
+            ...     ["古寺", "钟声", "传", "过", "河"],
+            ... ]
+            >>> matrix = cooc_matrix(docs, horizon=2, vocab=["画师", "古寺", "茶", "河", "渡船"])
+            >>> matrix.vocab
+            ['古寺', '河', '渡船', '画师', '茶']
+
+            >>> matrix.sum()
+            12
+            >>> dict(zip(matrix.vocab, matrix.sum(axis=1).tolist()))
+            {'古寺': 2, '河': 3, '渡船': 3, '画师': 2, '茶': 2}
         """
         if axis is None:
             return int(self._matrix.sum())
@@ -268,8 +359,7 @@ class CoocMatrix:
         
         Returns a new CoocMatrix where each entry is:
         
-        .. math::
-            \\text{PPMI}(w, c) = \\max\\bigl(0,\\; \\log_2 \\frac{P(w,c)}{P(w)\\,P_\\alpha(c)}\\bigr)
+        $$\\text{PPMI}(w, c) = \\max\\bigl(0,\\; \\log_2 \\frac{P(w,c)}{P(w)\\,P_\\alpha(c)}\\bigr)$$
         
         Context distribution smoothing raises context (column) frequencies
         to the power of ``alpha`` before computing PMI, which down-weights
@@ -281,6 +371,42 @@ class CoocMatrix:
         
         Returns:
             New CoocMatrix with PPMI float64 values (sparse).
+
+        Example:
+            The class example above uses a placeholder corpus, so this one is
+            self-contained: four short invented sentences, with the vocabulary limited
+            to five words (note that the vocabulary is stored in sorted order):
+
+            >>> from qhchina.analytics import cooc_matrix
+            >>> docs = [
+            ...     ["画师", "在", "古寺", "喝", "茶"],
+            ...     ["渡船", "沿", "河", "运", "茶"],
+            ...     ["画师", "坐", "渡船", "过", "河"],
+            ...     ["古寺", "钟声", "传", "过", "河"],
+            ... ]
+            >>> matrix = cooc_matrix(docs, horizon=2, vocab=["画师", "古寺", "茶", "河", "渡船"])
+            >>> matrix.vocab
+            ['古寺', '河', '渡船', '画师', '茶']
+
+            >>> ppmi = matrix.to_ppmi()
+            >>> ppmi
+            CoocMatrix(vocab_size=5, nnz=10, density=40.00%)
+            >>> ppmi.to_dataframe().round(2)
+                  古寺     河    渡船    画师     茶
+            古寺  0.00  0.00  0.00  1.51  1.51
+            河   0.00  0.00  1.49  0.00  0.93
+            渡船  0.00  1.49  0.00  0.93  0.00
+            画师  1.51  0.00  1.07  0.00  0.00
+            茶   1.51  1.07  0.00  0.00  0.00
+
+            Rarer pairs score higher than their raw counts suggest: 古寺-茶 co-occurs once
+            but outranks 河-渡船, which co-occurs twice. With ``alpha=1.0`` (no context
+            smoothing) the matrix is symmetric again:
+
+            >>> round(ppmi["古寺", "茶"], 2), round(ppmi["河", "渡船"], 2)
+            (1.51, 1.49)
+            >>> round(matrix.to_ppmi(alpha=1.0)["渡船", "画师"], 2)
+            1.0
         """
         if not 0.0 < alpha <= 1.0:
             raise ValueError(f"alpha must be in (0, 1], got {alpha}")
@@ -915,114 +1041,6 @@ def find_collocates(
 
     All arguments after ``target_words`` are keyword-only.
 
-    **Association measures** (``measures``). All measures are computed from the
-    same contingency table as ``p_value``, using Evert's (2008) notation:
-    O11 = ``obs_local``, E11 = ``exp_local``, R1 = size of the target's context,
-    C1 = ``obs_global``, N = sample size.
-
-    - 'mi': Pointwise mutual information, ``log2(O11 / E11)``. Measures
-      how much more often the pair occurs than expected. Strongly favours
-      rare pairs: a collocate seen once or twice can get a very high score.
-    - 'mi3': ``log2(O11³ / E11)``. MI with more weight on the observed
-      count, which dampens the rare-pair bias. A heuristic: its values
-      have no fixed interpretation (Evert 2008).
-    - 'local_mi': ``O11 · log2(O11 / E11)``. MI weighted by frequency,
-      favours frequent, strongly associated pairs.
-    - 't_score': ``(O11 − E11) / √O11``. Favours frequent collocates
-      and is often topped by function words. Good for spotting common
-      patterns, poor at finding rare but tight ones.
-    - 'z_score': ``(O11 − E11) / √E11``. Sits between MI and t-score;
-      like MI, it inflates rare pairs.
-    - 'simple_ll': Simplified log-likelihood,
-      ``2 · (O11 · ln(O11 / E11) − (O11 − E11))``. A significance-style
-      score that closely tracks ``log_likelihood``.
-    - 'log_likelihood': Log-likelihood ratio G² over all four cells of the
-      contingency table (Dunning 1993). A significance-style score that
-      follows a χ² distribution with one degree of freedom
-      (3.84 ≈ p < .05, 10.83 ≈ p < .001, two-sided).
-    - 'dice': ``2 · f(A,B) / (f(A) + f(B))`` with f(A,B) = ``obs_local``,
-      f(A) = target frequency, f(B) = ``obs_global`` (Smadja et al. 1996).
-      High only when the pair accounts for a large share of both words'
-      occurrences. In ``method='sentence'`` all three are sentence counts
-      and this equals Evert's ``2 · O11 / (R1 + C1)``. In ``method='window'``
-      f(A) is the target's token frequency (not Evert's R1, the number of
-      window positions), matching the usual definition, so values do not
-      depend on ``horizon``. Normally 0 to 1; in window mode it can slightly
-      exceed 1 if the collocate occurs several times around one target
-      occurrence.
-    - 'log_dice': ``14 + log2(dice)`` (Rychlý 2008), the Sketch Engine
-      measure. Maximum is 14 (see the window-mode note under 'dice'); each
-      point lower means half the Dice value. Does not depend on corpus
-      size, so scores can be compared across corpora.
-    - 'log_odds_ratio': ``ln((O11+½)(O22+½) / ((O12+½)(O21+½)))``. An
-      effect size; the +½ keeps it finite when a cell is 0.
-    - 'delta_p': ``O11/R1 − O21/(N−R1)``. How much more likely the
-      collocate is inside the target's contexts than outside them.
-      Directional: it is not symmetric between target and collocate.
-    - 'dice_evert', 'log_dice_evert': Dice and logDice computed on Evert's
-      contingency table, ``2 · O11 / (R1 + C1)`` (Evert 2008, Fig. 58.9).
-      Identical to 'dice'/'log_dice' in ``method='sentence'``. In
-      ``method='window'`` R1 is the number of window positions around the
-      target (about 2 · horizon · f(A)), so values are lower than the
-      standard ones and shrink as ``horizon`` grows, but always stay within
-      0 to 1 (logDice ≤ 14). Not included in ``'all'``; request them by name.
-
-    Sign conventions: ``mi``, ``local_mi``, ``t_score``, ``z_score`` and
-    ``delta_p`` are 0 when O11 = E11 and negative when the pair occurs less
-    often than expected (O11 < E11); ``log_odds_ratio`` behaves the same up to
-    the small +½ adjustment. ``mi3`` is not 0 at independence and can stay
-    positive for repelled pairs, so use it only for ranking attracted
-    collocates. ``simple_ll`` and ``log_likelihood`` are by themselves
-    two-sided (positive for both attraction and repulsion), so they are
-    reported in their one-sided form: multiplied by the sign of
-    ``O11 − E11``. Take the absolute value to recover the two-sided statistic.
-    ``dice`` and ``log_dice`` are never negative and do not distinguish
-    repulsion. See Evert (2008), *Corpora and Collocations*, for details.
-
-    **Filters** (``filters``). Filters are applied after all counts and raw
-    statistics (``obs_local``, ``exp_local``, ``obs_global``, ``ratio_local``,
-    contingency tables, ``p_value``, measures) have been computed on the full,
-    unfiltered corpus, and they only remove rows from the finished result. They
-    never change these values for the collocates that remain. The one value they
-    can affect is ``adjusted_p_value`` (see ``correction``). In particular,
-    ``stopwords`` are not removed from the corpus: they still occupy window
-    positions and count toward totals, and are only hidden from the output. To
-    exclude words from the counting itself, remove them from ``sentences``
-    beforehand. Likewise, ``min_obs_global`` and the other ``*_global`` filters
-    are result filters, not vocabulary cutoffs.
-
-    Order of operations: (1) counts and raw p-values are computed for all
-    collocates; (2) every filter except ``max_adjusted_p`` removes rows;
-    (3) the multiple testing correction, if requested, is computed on the rows
-    that remain; (4) ``max_adjusted_p`` removes rows based on the adjusted
-    p-values.
-
-    - 'stopwords': list[str] - Words to exclude from results
-    - 'min_word_length': int - Minimum character length for collocates
-    - 'min_obs_local': int - Minimum observed local co-occurrence count.
-      In ``method='window'``, this is the number of target-centered window
-      positions where the collocate is observed. In ``method='sentence'``,
-      this is the number of sentences containing both target and collocate.
-    - 'max_obs_local': int - Maximum observed local co-occurrence count
-      (same unit definitions as ``min_obs_local``).
-    - 'min_obs_global': int - Minimum global frequency of the collocate.
-      In ``method='window'``, this is total token count in the corpus.
-      In ``method='sentence'``, this is sentence frequency (number of
-      sentences containing the collocate at least once).
-    - 'max_obs_global': int - Maximum global frequency of the collocate
-      (same unit definitions as ``min_obs_global``).
-    - 'min_exp_local': float - Minimum expected local count under the same
-      contingency table definition used by the selected method.
-    - 'max_exp_local': float - Maximum expected local count under the same
-      method-specific contingency table definition.
-    - 'min_ratio_local': float - Minimum local association strength
-      ``obs_local / exp_local``.
-    - 'max_ratio_local': float - Maximum local association strength
-      ``obs_local / exp_local``.
-    - 'max_p': float - Maximum raw p-value threshold
-    - 'max_adjusted_p': float - Maximum adjusted p-value (requires correction;
-      the only filter applied after the correction is computed)
-
     Args:
         sentences (Iterable[list[str]]): Restartable iterable of tokenized
             sentences (each sentence a list of string tokens).
@@ -1052,11 +1070,11 @@ def find_collocates(
             't-score', 'MI' all work). Available: 'mi', 'mi3', 'local_mi',
             't_score', 'z_score', 'simple_ll', 'log_likelihood', 'dice',
             'log_dice', 'log_odds_ratio', 'delta_p', 'dice_evert',
-            'log_dice_evert'. See **Association measures** above. Default None
-            (no extra columns).
+            'log_dice_evert'. See *Association measures* below for what each one
+            means. Default None (no extra columns).
         filters (FilterOptions | None): Dictionary of result filters, e.g.
             ``{"min_obs_local": 5, "stopwords": [...]}``. Filters only remove rows;
-            see **Filters** above for all keys and the order of operations.
+            see *Filters* below for all keys and the order in which they apply.
             Default None.
         correction (str | None): Multiple testing correction; when set, an
             ``adjusted_p_value`` column is added. 'bonferroni' (conservative,
@@ -1102,6 +1120,119 @@ def find_collocates(
               **t_score**), present only if ``measures`` is set or ``sort_by``
               names a measure.
             - **adjusted_p_value** (float, optional): Present only if ``correction`` is set.
+
+    Association measures:
+        Measures add extra columns to the results; request them with ``measures``
+        (or ``measures='all'``). All are computed from the same 2×2 contingency
+        table as ``p_value``, written in Evert's (2008) notation:
+
+        - **O11**: how often the target and the collocate occur together
+          (``obs_local``).
+        - **E11**: how often they would occur together by chance (``exp_local``).
+        - **R1**: the size of the target's context: the number of window
+          positions around the target, or of sentences containing it.
+        - **C1**: how often the collocate occurs overall (``obs_global``).
+        - **N**: the sample size: all token positions except those holding the
+          target (window mode), or all sentences (sentence mode).
+
+        **Effect size**: how strongly the two words attract each other.
+
+        - ``mi`` (pointwise mutual information): ``log2(O11 / E11)``. How many
+          times more often the pair occurs than expected, on a log scale. Favours
+          rare pairs: a collocate seen once or twice can score very high.
+        - ``mi3``: ``log2(O11³ / E11)``. MI with more weight on the observed
+          count, which reduces the bias toward rare pairs. A heuristic: its values
+          have no fixed interpretation.
+        - ``local_mi``: ``O11 · log2(O11 / E11)``. MI weighted by frequency;
+          favours pairs that are both frequent and strongly associated.
+        - ``log_odds_ratio``: ``ln((O11+½)(O22+½) / ((O12+½)(O21+½)))``. Adding
+          ½ to each count keeps it finite when a count is 0.
+        - ``delta_p``: ``O11/R1 − O21/(N−R1)``. How much more likely the
+          collocate is inside the target's contexts than outside them.
+          Directional: swapping target and collocate gives a different value.
+
+        **Significance**: how confident we can be that the association is not chance.
+
+        - ``t_score``: ``(O11 − E11) / √O11``. Favours frequent collocates, so
+          function words often rank high. Good for common patterns, poor at
+          rare but tight ones.
+        - ``z_score``: ``(O11 − E11) / √E11``. Sits between MI and t-score; like
+          MI, it inflates rare pairs.
+        - ``log_likelihood``: the log-likelihood ratio G² over all four cells of
+          the table (Dunning 1993). Follows a χ² distribution with one degree of
+          freedom: 3.84 ≈ p < .05 and 10.83 ≈ p < .001 (two-sided).
+        - ``simple_ll``: ``2 · (O11 · ln(O11 / E11) − (O11 − E11))``. A
+          simplified log-likelihood that closely tracks ``log_likelihood``.
+
+        **Dice family**: how exclusively the two words belong to each other.
+
+        - ``dice``: ``2 · f(A,B) / (f(A) + f(B))`` (Smadja et al. 1996), where
+          f(A,B) is ``obs_local``, f(A) the target's frequency and f(B)
+          ``obs_global``. High only when the pair makes up a large share of both
+          words' occurrences. Ranges from 0 to 1 (but see window mode below).
+        - ``log_dice``: ``14 + log2(dice)`` (Rychlý 2008), the measure used by
+          Sketch Engine. At most 14; each point lower halves the Dice value. Does
+          not depend on corpus size, so scores can be compared across corpora.
+        - ``dice_evert``, ``log_dice_evert``: Dice and logDice computed from
+          Evert's table, ``2 · O11 / (R1 + C1)`` (Evert 2008, Fig. 58.9). Not
+          included in ``'all'``; request them by name.
+
+        **Dice in window mode.** In ``method='sentence'`` all counts are sentence
+        counts, and ``dice`` equals ``dice_evert``. In ``method='window'``,
+        ``dice`` uses the target's token frequency for f(A), the usual
+        definition, so its values do not depend on ``horizon``. It can slightly
+        exceed 1 (``log_dice`` above 14) when the collocate occurs several times
+        around a single target occurrence. ``dice_evert`` uses R1 instead, about
+        2 · horizon · f(A) window positions, so its values are lower and shrink as
+        ``horizon`` grows, but always stay between 0 and 1.
+
+        **Positive and negative values.** ``mi``, ``local_mi``, ``t_score``,
+        ``z_score``, ``delta_p`` and (up to the +½ adjustment)
+        ``log_odds_ratio`` are 0 when the pair occurs exactly as often as
+        expected, positive when it occurs more often (attraction) and negative
+        when less often (repulsion). ``log_likelihood`` and ``simple_ll`` are
+        reported with the same sign; take the absolute value for the usual
+        two-sided statistic. ``mi3`` is not 0 at independence and can stay
+        positive for repelled pairs, so use it only to rank attracted
+        collocates. ``dice`` and ``log_dice`` are never negative and cannot show
+        repulsion. See Evert (2008), *Corpora and Collocations*, for details.
+
+    Filters:
+        Pass a dictionary to ``filters``, e.g.
+        ``{"min_obs_local": 5, "stopwords": [...]}``. Filters only remove rows
+        from the finished results. All counts, p-values and measures are
+        computed on the full corpus first, so filtering never changes the values
+        of the collocates that remain. The one exception is ``adjusted_p_value``
+        (see ``correction``).
+
+        - ``stopwords`` (list[str]): words to hide from the results. They are
+          not removed from the corpus: they still take up window positions and
+          count toward totals. To exclude words from the counting itself, remove
+          them from ``sentences`` beforehand.
+        - ``min_word_length`` (int): minimum length of a collocate, in
+          characters.
+        - ``min_obs_local``, ``max_obs_local`` (int): bounds on ``obs_local``,
+          the number of times target and collocate occur together: window
+          positions in ``method='window'``, sentences in ``method='sentence'``.
+        - ``min_obs_global``, ``max_obs_global`` (int): bounds on
+          ``obs_global``, the collocate's frequency: tokens in
+          ``method='window'``, sentences containing it in ``method='sentence'``.
+          These filter results; they are not a vocabulary cutoff.
+        - ``min_exp_local``, ``max_exp_local`` (float): bounds on
+          ``exp_local``, the expected co-occurrence count.
+        - ``min_ratio_local``, ``max_ratio_local`` (float): bounds on
+          ``ratio_local`` (``obs_local / exp_local``).
+        - ``max_p`` (float): maximum raw ``p_value``.
+        - ``max_adjusted_p`` (float): maximum ``adjusted_p_value``. Requires
+          ``correction``.
+
+        Filters are applied in this order:
+
+        1. Counts, p-values and measures are computed for all collocates.
+        2. All filters except ``max_adjusted_p`` remove rows.
+        3. If ``correction`` is set, adjusted p-values are computed on the rows
+           that remain.
+        4. ``max_adjusted_p`` removes rows based on the adjusted p-values.
 
     Example:
         >>> from qhchina.analytics import find_collocates
@@ -1941,10 +2072,10 @@ def ngram_frequencies(
     Count the n-grams (sequences of n consecutive tokens) in a corpus.
 
     Produces a frequency list of word n-grams, also known as lexical bundles
-    or clusters, sorted from most to least frequent. N-grams are counted
-    within sentences and never cross sentence boundaries. With ``n=1`` this
-    is an ordinary word frequency list; with a range such as ``n=(1, 3)``,
-    n-grams of all lengths in the range are listed together.
+    or clusters, sorted from most to least frequent (ties in alphabetical
+    order). N-grams are counted within sentences and never cross sentence
+    boundaries. With ``n=1`` this is an ordinary word frequency list; with a
+    range such as ``n=(1, 3)``, n-grams of all lengths are listed together.
 
     Args:
         sentences (Iterable[list[str]]): Iterable of tokenized sentences.
@@ -1964,8 +2095,7 @@ def ngram_frequencies(
             - ``"list"``: return a ``list[dict]``.
 
     Returns:
-        pd.DataFrame or list[dict] with columns/keys, sorted by descending
-        frequency (ties in alphabetical order):
+        pd.DataFrame or list[dict] with columns/keys:
 
             - **ngram** (str): The n-gram joined by ``separator``.
             - **tokens** (list[str]): The n-gram as a token list.
@@ -1975,8 +2105,7 @@ def ngram_frequencies(
               before ``min_count`` and ``stopwords`` are applied).
 
     Raises:
-        ValueError: If ``n`` is not a positive integer or a valid range, or
-            ``return_type`` is invalid.
+        ValueError: If ``n`` or ``return_type`` is invalid.
         TypeError: If ``sentences`` contains strings instead of token lists.
 
     Example:
@@ -2127,14 +2256,34 @@ def compare_collocates(
         ...     min_obs=1,
         ...     return_type="dataframe",
         ... )
-        >>> comparison_preview = cmp_df[
-        ...     ["target", "collocate", "ratio_a", "ratio_b", "status"]
-        ... ].head(10)
+        >>> cmp_df["status"].value_counts().sort_index()
+        status
+        appeared        6
+        disappeared     6
+        strengthened    3
+        weakened        1
+        Name: count, dtype: int64
+
+        Most collocates occur in only one corpus (``appeared`` / ``disappeared``).
+        The ones found in both show how the association changed:
+
+        >>> shared = cmp_df[cmp_df["status"].isin(["strengthened", "weakened"])]
+        >>> shared[["target", "collocate", "ratio_a", "ratio_b", "log_ratio_change", "status"]].round(2)
+           target collocate  ratio_a  ratio_b  log_ratio_change        status
+        12     赋税        人民     1.71     1.08             -0.66      weakened
+        13     赋税        制度     1.71     2.17              0.34  strengthened
+        14     赋税        朝廷     0.86     1.08              0.34  strengthened
+        15     朝廷        赋税     1.50     1.62              0.12  strengthened
         >>> cmp_df.to_csv("collocate_comparison.csv", index=False)
+
+        With ``return_type="list"``, each row is a dict with the same keys:
+
         >>> cmp_rows = compare_collocates(
         ...     corpus_a, corpus_b, target_words="赋税", min_obs=1, return_type="list"
         ... )
-        >>> sample_compare_rows = cmp_rows[:2]
+        >>> row = cmp_rows[0]
+        >>> {key: row[key] for key in ("target", "collocate", "obs_a", "obs_b", "status")}
+        {'target': '赋税', 'collocate': '偏重', 'obs_a': 1, 'obs_b': 0, 'status': 'disappeared'}
     """
     return_type = _resolve_return_type(return_type)
 

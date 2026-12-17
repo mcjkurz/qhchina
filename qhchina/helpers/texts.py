@@ -106,6 +106,18 @@ def iter_batches(
     
     Yields:
         list[list[str]]: Batches where total tokens <= *batch_words*.
+
+    Example:
+        >>> from qhchina.helpers import iter_batches
+        >>> poems = [
+        ...     ["春", "风", "又", "绿"],
+        ...     ["江", "南", "岸"],
+        ...     ["明", "月", "何", "时", "照", "我", "还"],
+        ... ]
+        >>> for batch in iter_batches(poems, batch_words=7):
+        ...     print(batch)
+        [['春', '风', '又', '绿'], ['江', '南', '岸']]
+        [['明', '月', '何', '时', '照', '我', '还']]
     """
     batch: list[list[str]] = []
     word_count = 0
@@ -160,6 +172,17 @@ def build_vocab_from_iter(
     
     Raises:
         ValueError: If the iterable is empty or yields only empty texts.
+
+    Example:
+        >>> from qhchina.helpers import build_vocab_from_iter
+        >>> texts = [
+        ...     ["山", "雨", "欲", "来"],
+        ...     ["雨", "过", "天", "青"],
+        ...     ["山", "高", "水", "长", "山"],
+        ... ]
+        >>> word_counts, doc_counts, n_texts = build_vocab_from_iter(texts)
+        >>> word_counts["山"], doc_counts["山"], n_texts
+        (3, 2, 3)
     """
     word_counts: Counter = Counter()
     doc_counts: Counter = Counter()
@@ -206,6 +229,12 @@ def detect_encoding(filename, num_bytes=10000):
     
     Raises:
         ImportError: If chardet is not installed.
+
+    Example:
+        >>> from qhchina.helpers import detect_encoding, load_text
+        >>> detect_encoding("云栖镇志.txt")      # an old file saved on a GB-encoded system
+        'gb18030'
+        >>> text = load_text("云栖镇志.txt", encoding="auto")   # detect and decode in one step
     """
     try:
         import chardet
@@ -245,6 +274,13 @@ def load_text(filename, encoding="utf-8"):
     
     Returns:
         str: The text content of the file.
+
+    Example:
+        >>> from qhchina.helpers import load_text
+        >>> text = load_text("云栖镇志.txt")                    # UTF-8 (default)
+        >>> text[:15]
+        '云栖镇在县北六十里，四面皆山。'
+        >>> old = load_text("云栖镇志_旧抄本.txt", encoding="auto")  # unknown encoding
     """
     if not isinstance(filename, str):
         raise ValueError("filename must be a string")
@@ -266,6 +302,15 @@ def load_texts(filenames, encoding="utf-8"):
     
     Returns:
         list: A list of text contents from the files.
+
+    Example:
+        >>> from qhchina.helpers import load_texts
+        >>> files = ["县志/卷一.txt", "县志/卷二.txt", "县志/卷三.txt"]
+        >>> volumes = load_texts(files)
+        >>> len(volumes)
+        3
+        >>> # Files collected from different sources may use different encodings:
+        >>> volumes = load_texts(files, encoding="auto")
     """
     if isinstance(filenames, str):
         filenames = [filenames]
@@ -304,6 +349,19 @@ def load_stopwords(language: str = "zh_sim") -> set:
     
     Raises:
         ValueError: If no matching stopwords files are found.
+
+    Example:
+        >>> from qhchina.helpers import load_stopwords
+        >>> stopwords = load_stopwords("zh_sim")
+        >>> tokens = ["我们", "在", "山顶", "看", "了", "一", "场", "日出"]
+        >>> [t for t in tokens if t not in stopwords]
+        ['山顶', '场', '日出']
+
+        Classical Chinese has its own lists:
+
+        >>> classical = load_stopwords("zh_cl_sim")
+        >>> [c for c in "学而时习之不亦说乎" if c not in classical]
+        ['学', '时', '习', '说']
     """
     import os
     
@@ -359,6 +417,11 @@ def get_stopword_languages() -> list:
     
     Returns:
         List of available language codes (e.g., ['zh_sim', 'zh_cl_sim', 'zh_cl_tr'])
+
+    Example:
+        >>> from qhchina.helpers import get_stopword_languages
+        >>> get_stopword_languages()
+        ['zh_cl_sim', 'zh_cl_tr', 'zh_sim', 'zh_tr']
     """
     import os
     
@@ -397,6 +460,23 @@ def split_into_chunks(sequence, chunk_size, overlap=0.0):
     
     Raises:
         ValueError: If overlap is not between 0 and 1, or if chunk_size is not positive.
+
+    Example:
+        >>> from qhchina.helpers import split_into_chunks
+        >>> text = "云栖镇的雨从清晨下到黄昏，茶馆里坐满了等雨停的人。"
+        >>> split_into_chunks(text, 10)
+        ['云栖镇的雨从清晨下到', '黄昏，茶馆里坐满了等', '雨停的人。']
+
+        With 50% overlap, each chunk starts halfway through the previous one:
+
+        >>> split_into_chunks(text, 10, overlap=0.5)
+        ['云栖镇的雨从清晨下到', '从清晨下到黄昏，茶馆', '黄昏，茶馆里坐满了等', '里坐满了等雨停的人。']
+
+        Token lists are split into lists of tokens:
+
+        >>> tokens = ["茶馆", "里", "坐满", "了", "等", "雨", "停", "的", "人"]
+        >>> split_into_chunks(tokens, 4)
+        [['茶馆', '里', '坐满', '了'], ['等', '雨', '停', '的'], ['人']]
     """
     if chunk_size <= 0:
         raise ValueError("chunk_size must be greater than 0")

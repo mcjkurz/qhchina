@@ -72,26 +72,30 @@ class Word2Vec:
         calculate_loss (bool): Whether to calculate and return the final loss (default: True).
         shuffle (bool, optional): Whether to shuffle sentences before each epoch. 
             Defaults to True if sentences is a list, False otherwise.
-    
+
     Example:
-        from qhchina.analytics import Word2Vec, LineSentenceFile
-        
-        # From a list of tokenized sentences
-        sentences = [['我', '喜欢', '学习'], ['他', '喜欢', '运动']]
-        model = Word2Vec(sentences, vector_size=100, window=5, min_word_count=1, epochs=5)
-        model.train(epochs=5)
-        
-        # From a text file (memory-efficient for large corpora)
-        # File format: one sentence per line, tokens separated by spaces
-        sentences = LineSentenceFile("corpus.txt")
-        model = Word2Vec(sentences, vector_size=100, epochs=5)
-        model.train(epochs=5)
-        
-        # Get word vector
-        vector = model['喜欢']
-        
-        # Find similar words
-        similar = model.most_similar('喜欢', topn=5)
+        A toy corpus in which boatmen and fishermen share contexts, as do
+        students and teachers. Real corpora need far more text:
+
+        >>> from qhchina.analytics import Word2Vec
+        >>> sentences = [
+        ...     ["茶农", "上山", "采", "新茶"], ["茶商", "下山", "买", "新茶"],
+        ...     ["船夫", "过河", "运", "粮食"], ["渔夫", "过河", "运", "鲜鱼"],
+        ...     ["学生", "进", "书院", "读书"], ["先生", "进", "书院", "讲学"],
+        ... ] * 50
+        >>> model = Word2Vec(sentences, vector_size=20, window=2, min_word_count=1, sg=1,
+        ...                  sample=0, alpha=0.05, epochs=30, seed=42)
+        >>> loss = model.train()      # returns the average training loss
+        >>> round(model.similarity("船夫", "渔夫"), 2)
+        1.0
+        >>> [word for word, _ in model.most_similar("船夫", topn=3)]
+        ['渔夫', '粮食', '鲜鱼']
+        >>> model["新茶"].shape
+        (20,)
+
+        For large corpora, stream sentences from a text file (one sentence per
+        line, tokens separated by spaces) with ``LineSentenceFile("corpus.txt")``
+        instead of passing a list.
     """
     
     def __init__(
@@ -241,6 +245,17 @@ class Word2Vec:
         
         Raises:
             ValueError: If sentences is empty or contains no words.
+
+        Example:
+            Continuing the class example above, ``train()`` builds the vocabulary
+            automatically; call ``build_vocab`` yourself to inspect it before training:
+
+            >>> fresh = Word2Vec(vector_size=20, min_word_count=1, epochs=5)
+            >>> fresh.build_vocab(sentences)
+            >>> len(fresh.vocab)
+            19
+            >>> fresh.word_counts["书院"]
+            100
         """
         self._count_words(sentences)
         self._filter_and_map_vocab()
@@ -1165,6 +1180,17 @@ class Word2Vec:
         
         Raises:
             KeyError: If word is not in vocabulary.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.get_vector("船夫").shape
+            (20,)
+            >>> vec = model.get_vector("船夫", normalize=True)
+            >>> round(float((vec ** 2).sum()), 3)
+            1.0
+            >>> "龙王" in model          # check membership first to avoid a KeyError
+            False
         """
         if word in self.vocab:
             vector = self.W[self.vocab[word]]
@@ -1296,6 +1322,14 @@ class Word2Vec:
         
         Raises:
             KeyError: If either word is not in the vocabulary.
+
+        Example:
+            Continuing the class example above:
+
+            >>> round(model.similarity("船夫", "渔夫"), 2)
+            1.0
+            >>> round(model.similarity("船夫", "先生"), 2)
+            0.23
         """
         if word1 not in self.vocab:
             raise KeyError(f"Word '{word1}' not found in vocabulary")
@@ -1321,6 +1355,14 @@ class Word2Vec:
         
         Args:
             path: Path to save the model.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.save("word2vec_model.pkl")
+            >>> loaded = Word2Vec.load("word2vec_model.pkl")
+            >>> loaded.similarity("船夫", "渔夫") == model.similarity("船夫", "渔夫")
+            True
         """
         model_data = {
             'vocab': self.vocab,
@@ -1446,6 +1488,16 @@ class Word2Vec:
         
         Returns:
             Loaded Word2Vec model.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.save("word2vec_model.pkl")
+            >>> loaded = Word2Vec.load("word2vec_model.pkl")
+            >>> len(loaded.vocab)
+            19
+            >>> [word for word, _ in loaded.most_similar("船夫", topn=3)]
+            ['渔夫', '粮食', '鲜鱼']
         """
         with open(path, 'rb') as f:
             model_data = pickle.load(f)

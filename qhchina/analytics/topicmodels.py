@@ -43,16 +43,51 @@ class LDAGibbsSampler:
         stopwords: Set of words to exclude from vocabulary.
         estimate_alpha: Frequency for estimating alpha (0 = no estimation; default 1 = 
             after every iteration, 2 = after every 2 iterations, etc.).
-    
+
     Example:
-        from qhchina.analytics import LDAGibbsSampler, LineSentenceFile
-        
-        documents = LineSentenceFile("corpus.txt")
-        
-        lda = LDAGibbsSampler(n_topics=10, iterations=100)
-        lda.fit(documents)
-        
-        topics = lda.get_topics(n_words=10)
+        Short, already segmented notes from an invented town chronicle, about
+        three recurring concerns: the tea harvest, the river, and the academy.
+        The last note mixes tea and flood:
+
+        >>> from qhchina.analytics import LDAGibbsSampler
+        >>> documents = [
+        ...     ["春", "茶", "采摘", "茶山", "雾", "茶农", "焙", "新茶"],
+        ...     ["茶商", "新茶", "价钱", "茶山", "茶农", "春"],
+        ...     ["焙", "茶", "炭火", "茶农", "茶叶", "香"],
+        ...     ["茶山", "雾", "采摘", "茶叶", "茶商", "香"],
+        ...     ["河", "涨水", "堤", "雨", "船", "渡口"],
+        ...     ["雨", "河", "堤", "决口", "田", "淹"],
+        ...     ["船", "渡口", "河", "船夫", "涨水", "雨"],
+        ...     ["堤", "决口", "雨", "田", "船夫", "河"],
+        ...     ["书院", "先生", "学生", "读书", "考试", "举人"],
+        ...     ["考试", "举人", "书院", "文章", "先生", "进京"],
+        ...     ["学生", "读书", "文章", "先生", "书院", "灯"],
+        ...     ["灯", "文章", "考试", "学生", "举人", "读书"],
+        ...     ["茶山", "雨", "茶农", "河", "涨水", "茶"],
+        ... ]
+        >>> lda = LDAGibbsSampler(n_topics=3, alpha=0.1, beta=0.01, iterations=500, random_state=7)
+        >>> lda.fit(documents)
+        >>> for topic_id, words in enumerate(lda.get_topics(n_words=5)):
+        ...     print(topic_id, " ".join(word for word, _ in words))
+        0 雨 河 堤 涨水 船
+        1 茶山 茶农 茶 香 采摘
+        2 举人 文章 学生 读书 书院
+
+        The mixed note is split between the river and tea topics:
+
+        >>> [(topic, round(float(p), 2)) for topic, p in lda.get_document_topics(12, sort_by_prob=True)]
+        [(1, 0.5), (0, 0.5), (2, 0.0)]
+
+        Infer the topics of a new note:
+
+        >>> lda.inference(["先生", "读书", "举人", "雨"]).round(2)
+        array([0.  , 0.  , 0.99])
+
+        For a real corpus, stream documents from a file instead of a list:
+
+        >>> from qhchina.analytics import LineSentenceFile
+        >>> corpus_lda = LDAGibbsSampler(n_topics=20, iterations=500)
+        >>> corpus_lda.fit(LineSentenceFile("corpus.txt"))
     """
     
     def __init__(
@@ -193,6 +228,18 @@ class LDAGibbsSampler:
                 - docs_as_ids: Documents with tokens converted to integer IDs
                 - word_to_id: Mapping from words to integer IDs
                 - id_to_word: Mapping from integer IDs to words
+
+        Example:
+            Check how vocabulary filtering would treat the class example's
+            `documents` before fitting. Here words seen fewer than three times and
+            the stopwords 雨 and 河 are dropped:
+
+            >>> strict = LDAGibbsSampler(n_topics=3, min_word_count=3, stopwords={"雨", "河"})
+            >>> docs_as_ids, word_to_id, id_to_word = strict.preprocess(documents)
+            >>> len(word_to_id)
+            12
+            >>> [id_to_word[i] for i in docs_as_ids[4]]
+            ['涨水', '堤']
         """
         word_counts = Counter()
         for doc in documents:
@@ -254,6 +301,25 @@ class LDAGibbsSampler:
         
         Args:
             docs_as_ids: Documents with tokens as integer IDs
+
+        Example:
+            `fit()` calls this for you. Calling it directly is only needed when
+            running the steps of `fit()` one by one, e.g. to inspect the random
+            starting assignments. With the class example's `documents`:
+
+            >>> manual = LDAGibbsSampler(n_topics=3, alpha=0.1, beta=0.01, iterations=500, random_state=7)
+            >>> docs_as_ids, manual.word_to_id, manual.id_to_word = manual.preprocess(documents)
+            >>> manual.vocabulary = list(manual.word_to_id)
+            >>> manual.vocabulary_size = len(manual.vocabulary)
+            >>> manual.initialize(docs_as_ids)
+
+            Each token of the mixed note 12 now has a random topic; rows of `n_dt`
+            count them per topic (padding positions are -1):
+
+            >>> manual.z[12]
+            array([ 0,  2,  2,  0,  0,  1, -1, -1], dtype=int32)
+            >>> manual.n_dt[12]
+            array([3, 1, 2], dtype=int32)
         """
         n_docs = len(docs_as_ids)
         vocab_size = len(self.word_to_id)
@@ -342,6 +408,26 @@ class LDAGibbsSampler:
         Run Gibbs sampling for the specified number of iterations. 
         
         Uses Cython if available and enabled.
+
+        Example:
+            `fit()` calls this for you. Called directly after `preprocess()` and
+            `initialize()` (see the `initialize` example), it updates the count
+            matrices in place. With the class example's `documents`:
+
+            >>> manual = LDAGibbsSampler(n_topics=3, alpha=0.1, beta=0.01, iterations=500, random_state=7)
+            >>> docs_as_ids, manual.word_to_id, manual.id_to_word = manual.preprocess(documents)
+            >>> manual.vocabulary = list(manual.word_to_id)
+            >>> manual.vocabulary_size = len(manual.vocabulary)
+            >>> manual.initialize(docs_as_ids)
+            >>> manual.run_gibbs_sampling()
+
+            The six tokens of the mixed note 12 have settled into the river and tea
+            topics, exactly as in the `lda` model fitted with the same seed:
+
+            >>> manual.n_dt[12]
+            array([3, 3, 0], dtype=int32)
+            >>> bool((manual.n_dt == lda.n_dt).all())
+            True
         """
         n_docs = len(self.docs_tokens)
         total_iterations = self.iterations + self.burnin
@@ -480,6 +566,14 @@ class LDAGibbsSampler:
         Args:
             documents: Iterable of tokenized documents (each document is a list of tokens).
                 Can be a list or any other iterable.
+
+        Example:
+            Continuing the class example above:
+
+            >>> lda.vocabulary_size
+            32
+            >>> lda.theta.shape, lda.phi.shape
+            ((13, 3), (3, 32))
         """
         # Convert iterable to list if needed (supports generators, etc.)
         if not isinstance(documents, list):
@@ -519,6 +613,12 @@ class LDAGibbsSampler:
         
         Returns:
             Perplexity value (lower is better)
+
+        Example:
+            Continuing the class example above:
+
+            >>> round(float(lda.perplexity()), 2)
+            10.56
         """
         if self.use_cython:
             # Ensure arrays are C-contiguous for Cython
@@ -566,6 +666,13 @@ class LDAGibbsSampler:
             
         Returns:
             List of topics, each containing a list of (word, probability) tuples
+
+        Example:
+            Continuing the class example above:
+
+            >>> topics = lda.get_topics(n_words=3)
+            >>> [(word, round(float(p), 3)) for word, p in topics[0]]
+            [('雨', 0.183), ('河', 0.183), ('堤', 0.11)]
         """
         result = []
         top_indices = np.argsort(-self.phi, axis=1)[:, :n_words]
@@ -587,6 +694,12 @@ class LDAGibbsSampler:
             
         Returns:
             List of (topic_id, probability) tuples
+
+        Example:
+            Continuing the class example above:
+
+            >>> [(topic, round(float(p), 2)) for topic, p in lda.get_document_topics(4)]
+            [(0, 0.99), (1, 0.0), (2, 0.0)]
         """
         topics = [(k, self.theta[doc_id, k]) for k in range(self.n_topics)]
         if sort_by_prob:
@@ -599,6 +712,14 @@ class LDAGibbsSampler:
         
         Returns:
             Array of topic probabilities
+
+        Example:
+            Continuing the class example above:
+
+            Overall, river, tea and academy notes are about equally common:
+
+            >>> lda.get_topic_distribution().round(2)
+            array([0.35, 0.35, 0.31])
         """
         return np.mean(self.theta, axis=0)
     
@@ -613,6 +734,21 @@ class LDAGibbsSampler:
             
         Returns:
             Topic distribution for the document
+
+        Example:
+            Continuing the class example above:
+
+            A new note about a ferry carrying tea merchants across the river at
+            云栖镇 leans towards the river topic but keeps a share of tea:
+
+            >>> lda.inference(["河", "船", "渡口", "茶商", "新茶"]).round(2)
+            array([0.6, 0.4, 0. ])
+
+            Words not in the vocabulary are ignored; with none left, the result is
+            uniform:
+
+            >>> lda.inference(["云栖镇", "青崖"]).round(2)
+            array([0.33, 0.33, 0.33])
         """
         # Validate inputs
         if not isinstance(new_doc, list):
@@ -677,6 +813,15 @@ class LDAGibbsSampler:
             dpi: Resolution of the output image in dots per inch
             orientation: "horizontal" (words on x-axis, probabilities on y-axis) or 
                         "vertical" (probabilities on x-axis, words on y-axis with highest at top)
+
+        Example:
+            Continuing the class example above:
+
+            >>> lda.plot_topic_words(n_words=5, filename="topic_words.png")
+
+            Or one image per topic (`topic_words_topic_0.png`, ...):
+
+            >>> lda.plot_topic_words(n_words=5, filename="topic_words.png", separate_files=True)
         """
         # Get top words for each topic
         topics = self.get_topics(n_words)
@@ -753,6 +898,14 @@ class LDAGibbsSampler:
         
         Args:
             filepath: Path to save the model
+
+        Example:
+            Continuing the class example above:
+
+            >>> lda.save("chronicle_lda.npy")
+            >>> restored = LDAGibbsSampler.load("chronicle_lda.npy")
+            >>> restored.get_topic_words(0, n_words=3) == lda.get_topic_words(0, n_words=3)
+            True
         """
         # Convert id_to_word keys to integers explicitly to preserve type after serialization
         id_to_word_int_keys = {int(k): v for k, v in self.id_to_word.items()} if self.id_to_word else None
@@ -799,6 +952,14 @@ class LDAGibbsSampler:
             
         Returns:
             Loaded LDA model
+
+        Example:
+            Continuing the class example above:
+
+            >>> lda.save("chronicle_lda.npy")
+            >>> restored = LDAGibbsSampler.load("chronicle_lda.npy")
+            >>> restored.inference(["先生", "读书", "举人", "雨"]).round(2)
+            array([0.  , 0.  , 0.99])
         """
         model_data = np.load(filepath, allow_pickle=True).item()
         
@@ -881,6 +1042,17 @@ class LDAGibbsSampler:
             
         Returns:
             List of (document_id, probability) tuples, sorted by probability in descending order
+
+        Example:
+            Continuing the class example above:
+
+            The notes most about the river (topic 0). The four flood notes come
+            first; the mixed tea-and-flood note 12 follows at about one half:
+
+            >>> [(doc, round(p, 2)) for doc, p in lda.get_top_documents(0, n_docs=5)]
+            [(4, 0.99), (5, 0.99), (6, 0.99), (7, 0.99), (12, 0.5)]
+            >>> " ".join(documents[12])
+            '茶山 雨 茶农 河 涨水 茶'
         """
         if topic_id < 0 or topic_id >= self.n_topics:
             raise ValueError(f"Invalid topic_id: {topic_id}. Must be between 0 and {self.n_topics-1}")
@@ -900,6 +1072,12 @@ class LDAGibbsSampler:
             
         Returns:
             List of (word, probability) tuples, sorted by probability in descending order
+
+        Example:
+            Continuing the class example above:
+
+            >>> [(word, round(p, 3)) for word, p in lda.get_topic_words(1, n_words=4)]
+            [('茶山', 0.137), ('茶农', 0.137), ('茶', 0.103), ('香', 0.069)]
         """
         if topic_id < 0 or topic_id >= self.n_topics:
             raise ValueError(f"Invalid topic_id: {topic_id}. Must be between 0 and {self.n_topics-1}")
@@ -973,6 +1151,17 @@ class LDAGibbsSampler:
             
         Returns:
             Similarity/distance value based on chosen metric
+
+        Example:
+            Continuing the class example above:
+
+            The river and tea topics share almost no words, so their Jensen-Shannon
+            divergence is high and their cosine similarity close to zero:
+
+            >>> round(float(lda.topic_similarity(0, 1)), 3)
+            0.665
+            >>> round(float(lda.topic_similarity(0, 1, metric="cosine")), 3)
+            0.007
         """
         if topic_i < 0 or topic_i >= self.n_topics or topic_j < 0 or topic_j >= self.n_topics:
             raise ValueError(f"Invalid topic IDs. Must be between 0 and {self.n_topics-1}")
@@ -988,6 +1177,14 @@ class LDAGibbsSampler:
             
         Returns:
             Square matrix of shape (n_topics, n_topics) with pairwise similarities/distances
+
+        Example:
+            Continuing the class example above:
+
+            >>> lda.topic_correlation_matrix().round(2)
+            array([[0.  , 0.66, 0.67],
+                   [0.66, 0.  , 0.66],
+                   [0.67, 0.66, 0.  ]])
         """
         corr_matrix = np.zeros((self.n_topics, self.n_topics))
         
@@ -1020,6 +1217,19 @@ class LDAGibbsSampler:
             
         Returns:
             Similarity/distance value based on chosen metric
+
+        Example:
+            Continuing the class example above:
+
+            Two tea notes are identical in topic terms; the mixed note 12 is
+            closer to a tea note than a flood note is:
+
+            >>> round(float(lda.document_similarity(0, 1)), 3)
+            0.0
+            >>> round(float(lda.document_similarity(0, 12)), 3)
+            0.208
+            >>> round(float(lda.document_similarity(0, 4)), 3)
+            0.672
         """
         n_docs = self.theta.shape[0]
         if doc_i < 0 or doc_i >= n_docs or doc_j < 0 or doc_j >= n_docs:
@@ -1038,6 +1248,18 @@ class LDAGibbsSampler:
             
         Returns:
             Square matrix with pairwise similarities/distances
+
+        Example:
+            Continuing the class example above:
+
+            Compare a tea note (0), a flood note (4), an academy note (8) and the
+            mixed note (12):
+
+            >>> lda.document_similarity_matrix(doc_ids=[0, 4, 8, 12]).round(2)
+            array([[0.  , 0.67, 0.67, 0.21],
+                   [0.67, 0.  , 0.67, 0.21],
+                   [0.67, 0.67, 0.  , 0.66],
+                   [0.21, 0.21, 0.66, 0.  ]])
         """
         if doc_ids is None:
             doc_ids = list(range(self.theta.shape[0]))
@@ -1138,6 +1360,18 @@ class LDAGibbsSampler:
             Tuple of:
                 - Average coherence across all topics
                 - List of coherence values for each topic
+
+        Example:
+            Continuing the class example above:
+
+            >>> avg, per_topic = lda.coherence_umass(n_words=5)
+            >>> round(float(avg), 3)
+            -0.638
+            >>> [round(float(c), 3) for c in per_topic]
+            [-0.648, -0.901, -0.365]
+
+            The academy topic (2) is the most coherent: its top words keep
+            appearing in the same notes.
         """
         if self.phi is None:
             raise ValueError("Model has not been fitted yet. Call fit() first.")
@@ -1198,6 +1432,17 @@ class LDAGibbsSampler:
             Tuple of:
                 - Average coherence across all topics
                 - List of coherence values for each topic
+
+        Example:
+            Continuing the class example above:
+
+            The notes are short, so a small window of 3 tokens is used:
+
+            >>> avg, per_topic = lda.coherence_npmi(n_words=5, window_size=3)
+            >>> round(float(avg), 3)
+            0.321
+            >>> [round(float(c), 3) for c in per_topic]
+            [0.285, 0.298, 0.38]
         """
         if self.phi is None:
             raise ValueError("Model has not been fitted yet. Call fit() first.")
@@ -1291,6 +1536,21 @@ class LDAGibbsSampler:
         
         Returns:
             Dictionary containing all evaluation metrics
+
+        Example:
+            Continuing the class example above:
+
+            >>> results = lda.evaluate(n_words=5, verbose=False)
+            >>> for name in ["perplexity", "coherence_umass", "coherence_npmi", "topic_diversity"]:
+            ...     print(name, round(float(results[name]), 3))
+            perplexity 10.563
+            coherence_umass -0.638
+            coherence_npmi 0.535
+            topic_diversity 1.0
+
+            A topic diversity of 1.0 means the three topics share none of their top
+            five words. With `verbose=True` (the default) the same summary is also
+            written to the qhchina log.
         """
         if self.phi is None:
             raise ValueError("Model has not been fitted yet. Call fit() first.")
@@ -1582,6 +1842,29 @@ class LDAGibbsSampler:
             
         Returns:
             2D coordinates array of shape (n_docs, 2) if format='static', None if format='html'
+
+        Example:
+            Continuing the class example above:
+
+            Project the 13 notes to 2D with PCA and save the plot; each note is
+            colored by its dominant topic:
+
+            >>> coords = lda.visualize_documents(method="pca", filename="chronicle_notes.png")
+            >>> coords.shape
+            (13, 2)
+
+            The mixed note 12 lands between the tea notes and the flood notes:
+
+            >>> coords[[0, 4, 12]].round(2)
+            array([[-0.38, -0.7 ],
+                   [-0.37,  0.7 ],
+                   [-0.37,  0.  ]])
+
+            An interactive HTML page whose hover tooltips show each note's label
+            (returns None):
+
+            >>> labels = [f"note {i}" for i in range(len(documents))]
+            >>> lda.visualize_documents(format="html", doc_labels=labels, filename="chronicle_notes.html")
         """
         if self.theta is None:
             raise ValueError("Model has not been fitted yet. Call fit() first.")

@@ -104,7 +104,7 @@ class DynamicWord2Vec(Word2Vec):
     $$\\mathcal{L} = \\mathcal{L}_{\\text{SG}} + \\lambda \\sum_{t=1}^{T-1} \\| U^{(t)} - U^{(t-1)} \\|_F^2$$
 
     where $\\mathcal{L}_{\\text{SG}}$ is the skip-gram negative sampling
-    objective, $\\lambda$ is ``temporal_lambda``, and $\\| \\cdot \\|_F$
+    objective, $\\lambda$ is ``temporal_lambda``, and $\\lVert \\cdot \\rVert_F$
     is the Frobenius norm.  When ``temporal_reg_V=True``, the same penalty
     is applied to the context matrix $V$.  Regularization is applied once
     per unique (word, time) pair per batch to avoid frequency-dependent
@@ -130,36 +130,44 @@ class DynamicWord2Vec(Word2Vec):
         **kwargs: Arguments passed to Word2Vec (vector_size, window, epochs, etc.).
 
     Example:
-        from qhchina.analytics import DynamicWord2Vec, LineSentenceFile
+        Two invented corpora from the fictional town of 云栖镇, one per period.
+        Tea moves from the teahouse into the export trade, boats from sails to
+        steam, and the academy from the classics to mathematics:
 
-        corpora = {
-            "1800s": LineSentenceFile("corpus_1800s.txt"),
-            "1900s": LineSentenceFile("corpus_1900s.txt"),
-            "2000s": LineSentenceFile("corpus_2000s.txt"),
-        }
+        >>> from qhchina.analytics import DynamicWord2Vec
+        >>> qing = [
+        ...     ["茶馆", "里", "说书", "人", "喝", "茶"],
+        ...     ["掌柜", "泡", "茶", "招待", "乡绅"],
+        ...     ["船家", "摇橹", "撑", "船", "过江"],
+        ...     ["船", "扬帆", "运", "米", "到", "码头"],
+        ...     ["秀才", "在", "书院", "读", "经义"],
+        ...     ["先生", "在", "书院", "讲", "经义"],
+        ...     ["洋行", "在", "码头", "收购", "生丝"],
+        ... ] * 50
+        >>> minguo = [
+        ...     ["洋行", "收购", "茶", "出口"],
+        ...     ["茶厂", "用", "机器", "制", "茶"],
+        ...     ["船", "烧", "煤", "鸣", "汽笛"],
+        ...     ["轮船", "公司", "的", "船", "运", "洋货", "到", "码头"],
+        ...     ["学生", "在", "书院", "学", "算学"],
+        ...     ["先生", "在", "书院", "讲", "算学"],
+        ...     ["茶馆", "里", "说书", "讲", "新闻"],
+        ... ] * 50
+        >>> model = DynamicWord2Vec(
+        ...     sentences={"清末": qing, "民国": minguo},
+        ...     vector_size=20, window=2, min_word_count=1,
+        ...     sample=0, alpha=0.05, epochs=30, seed=42,
+        ... )
+        >>> loss = model.train()
+        >>> [word for word, _ in model.most_similar("茶", "清末", topn=3)]
+        ['说书', '招待', '泡']
+        >>> [word for word, _ in model.most_similar("茶", "民国", topn=3)]
+        ['用', '收购', '泡']
+        >>> model["茶", "民国"].shape
+        (20,)
 
-        # Joint training with Procrustes alignment
-        model = DynamicWord2Vec(
-            sentences=corpora,
-            training_mode="joint",
-            temporal_lambda=0.1,
-            vector_size=100,
-            window=5,
-            epochs=5,
-        )
-        model.train(epochs=5)
-
-        # Query embeddings per period
-        vec = model.get_vector("economy", time_label="2000s")
-        drift = model.calculate_temporal_drift("economy")
-
-        # Sequential training (Kim et al. 2014)
-        model = DynamicWord2Vec(
-            sentences=corpora,
-            training_mode="sequential",
-            epochs=5,
-        )
-        model.train(epochs=5)
+        For sequential training (Kim et al. 2014), pass ``training_mode="sequential"``.
+        For large corpora, pass ``LineSentenceFile`` objects instead of lists.
     """
 
     def __init__(
@@ -355,6 +363,17 @@ class DynamicWord2Vec(Word2Vec):
         Args:
             sentences: Ignored. DynamicWord2Vec uses internal corpora instead.
                 Accepted for API compatibility with the parent class.
+
+        Example:
+            Continuing the class example above, ``train()`` builds the shared
+            vocabulary automatically; call ``build_vocab`` yourself to inspect it first:
+
+            >>> fresh = DynamicWord2Vec({"清末": qing, "民国": minguo}, min_word_count=1, epochs=1)
+            >>> fresh.build_vocab()
+            >>> len(fresh.vocab)
+            47
+            >>> fresh.period_vocab_counts["民国"]["茶"]
+            100
         """
         self._count_words()
         self._filter_and_map_vocab()
@@ -568,6 +587,19 @@ class DynamicWord2Vec(Word2Vec):
 
         Returns:
             Final loss value if calculate_loss is True, None otherwise.
+
+        Example:
+            Continuing the class example above, train the same corpora
+            sequentially instead, each period starting from the previous one:
+
+            >>> seq_model = DynamicWord2Vec(
+            ...     sentences={"清末": qing, "民国": minguo}, training_mode="sequential",
+            ...     vector_size=20, window=2, min_word_count=1,
+            ...     sample=0, alpha=0.05, epochs=30, seed=42,
+            ... )
+            >>> loss = seq_model.train()
+            >>> [word for word, _ in seq_model.most_similar("茶", "民国", topn=3)]
+            ['生丝', '用', '茶厂']
         """
         self._set_training_corpora(sentences)
         if update_vocab:
@@ -737,6 +769,15 @@ class DynamicWord2Vec(Word2Vec):
 
         Raises:
             KeyError: If word is not in vocabulary or time_label is invalid.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.get_vector("茶", "清末").shape
+            (20,)
+            >>> vec = model.get_vector("茶", "民国", normalize=True)
+            >>> round(float((vec ** 2).sum()), 3)
+            1.0
         """
         if word not in self.vocab:
             raise KeyError(f"Word '{word}' not in vocabulary")
@@ -777,7 +818,30 @@ class DynamicWord2Vec(Word2Vec):
         time_label: str,
         cross_space: bool = False,
     ) -> float:
-        """Calculate similarity within one explicitly selected time slice."""
+        """
+        Calculate cosine similarity between two words within one time slice.
+
+        Args:
+            word1: First word (always from ``U``).
+            word2: Second word (from ``U``, or ``V`` when ``cross_space=True``).
+            time_label: Time period label (must be one of the labels from initialization).
+            cross_space: If True, compare ``U[t, word1]`` with ``V[t, word2]``.
+
+        Returns:
+            Cosine similarity between the two words (float between -1 and 1).
+
+        Raises:
+            KeyError: If either word is not in the vocabulary or time_label is invalid.
+
+        Example:
+            Continuing the class example above, 茶 drifts away from storytelling
+            and towards the foreign firms:
+
+            >>> [round(model.similarity("茶", "说书", period), 2) for period in ["清末", "民国"]]
+            [0.61, 0.35]
+            >>> [round(model.similarity("茶", "洋行", period), 2) for period in ["清末", "民国"]]
+            [0.22, 0.47]
+        """
         if word1 not in self.vocab:
             raise KeyError(f"Word '{word1}' not found in vocabulary")
         if word2 not in self.vocab:
@@ -808,6 +872,12 @@ class DynamicWord2Vec(Word2Vec):
 
         Raises:
             KeyError: If word is not in vocabulary.
+
+        Example:
+            Continuing the class example above, one row per period:
+
+            >>> model.get_all_time_vectors("茶").shape
+            (2, 20)
         """
         if word not in self.vocab:
             raise KeyError(f"Word '{word}' not in vocabulary")
@@ -844,6 +914,14 @@ class DynamicWord2Vec(Word2Vec):
 
         Raises:
             KeyError: If word is not in vocabulary or time_label is invalid.
+
+        Example:
+            Continuing the class example above:
+
+            >>> [word for word, _ in model.most_similar("茶", "清末", topn=3)]
+            ['说书', '招待', '泡']
+            >>> [word for word, _ in model.most_similar("茶", "民国", topn=3)]
+            ['用', '收购', '泡']
         """
         if word not in self.vocab:
             raise KeyError(f"Word '{word}' not in vocabulary")
@@ -881,6 +959,16 @@ class DynamicWord2Vec(Word2Vec):
 
         Raises:
             KeyError: If word is not in vocabulary.
+
+        Example:
+            Continuing the class example above. Temporal regularization keeps drift
+            small, so compare values across words rather than reading them in isolation:
+
+            >>> drift = model.calculate_temporal_drift("茶")
+            >>> drift.shape                 # one value per pair of adjacent periods
+            (1,)
+            >>> round(float(drift[0]), 2)
+            0.06
         """
         if word not in self.vocab:
             raise KeyError(f"Word '{word}' not in vocabulary")
@@ -1020,6 +1108,12 @@ class DynamicWord2Vec(Word2Vec):
 
         Returns:
             List of time period labels in temporal order.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.get_time_labels()
+            ['清末', '民国']
         """
         return self.labels.copy()
 
@@ -1031,6 +1125,14 @@ class DynamicWord2Vec(Word2Vec):
 
         Args:
             path: Path to save the model.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.save("dynamic_model.pkl")
+            >>> loaded = DynamicWord2Vec.load("dynamic_model.pkl")
+            >>> loaded.get_time_labels()
+            ['清末', '民国']
         """
         model_data = {
             'vocab': self.vocab,
@@ -1096,6 +1198,16 @@ class DynamicWord2Vec(Word2Vec):
 
         Raises:
             ValueError: If the file doesn't contain DynamicWord2Vec data.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.save("dynamic_model.pkl")
+            >>> loaded = DynamicWord2Vec.load("dynamic_model.pkl")
+            >>> loaded.U.shape == model.U.shape
+            True
+            >>> loaded.similarity("茶", "洋行", "民国") == model.similarity("茶", "洋行", "民国")
+            True
         """
         with open(path, 'rb') as f:
             model_data = pickle.load(f)
@@ -1191,6 +1303,14 @@ class DynamicWord2Vec(Word2Vec):
         
         Raises:
             NotImplementedError: Always raised.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.export("dynamic_vectors.bin")
+            Traceback (most recent call last):
+                ...
+            NotImplementedError: export() is not supported for DynamicWord2Vec. ...
         """
         raise NotImplementedError(
             "export() is not supported for DynamicWord2Vec. "
@@ -1210,6 +1330,13 @@ class DynamicWord2Vec(Word2Vec):
         
         Raises:
             NotImplementedError: Always raised.
+
+        Example:
+            >>> from qhchina.analytics import DynamicWord2Vec
+            >>> DynamicWord2Vec.load_vectors("vectors.bin")
+            Traceback (most recent call last):
+                ...
+            NotImplementedError: load_vectors() is not supported for DynamicWord2Vec. ...
         """
         raise NotImplementedError(
             "load_vectors() is not supported for DynamicWord2Vec. "

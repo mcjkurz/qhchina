@@ -5,12 +5,14 @@ Uses a seed-and-extend algorithm (similar to BLAST in bioinformatics):
 1. Build vocabulary of n-grams and map to integer IDs
 2. Fingerprint each document with n-gram hashes at each position
 3. Build an inverted index to find candidate matching positions
-4. Merge nearby seeds and verify with banded edit distance
+4. Chain nearby seeds and verify with banded edit distance, splitting
+   chains that fail verification at their widest gap
 
 Each document is a ``list[str]`` of tokens.  For character-level analysis
 of raw strings, convert with ``[list(text) for text in raw_texts]``.
 
-Requires Cython extensions to be compiled (see setup.py).
+Uses the Cython extension when compiled (see setup.py), otherwise the
+slower pure-Python implementation in ``_textreuse_py``.
 """
 
 import logging
@@ -19,9 +21,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .cython_ext.textreuse import fingerprint_documents, find_candidate_pairs, merge_and_verify
-
 logger = logging.getLogger("qhchina.analytics.textreuse")
+
+try:
+    from .cython_ext.textreuse import fingerprint_documents, find_candidate_pairs, merge_and_verify
+    CYTHON_AVAILABLE = True
+except ImportError:
+    from ._textreuse_py import fingerprint_documents, find_candidate_pairs, merge_and_verify
+    CYTHON_AVAILABLE = False
+    logger.warning("Cython extensions not available; using slower Python fallback.")
 
 
 __all__ = [
@@ -161,7 +169,7 @@ def find_shared_sequences(
             overall.
 
     Returns:
-        pd.DataFrame or list[dict] with columns/keys:
+        pd.DataFrame or list[dict] in reading order (by document pair, then position), with columns/keys:
 
             - **doc_a** (int): Index of the first document.
             - **doc_b** (int): Index of the second document (may equal
@@ -174,18 +182,63 @@ def find_shared_sequences(
             - **passage_a** (str): Matched text from document A.
             - **passage_b** (str): Matched text from document B.
 
-    Examples:
-        Character-level comparison of raw strings:
+    Example:
+        Three invented descriptions of the same spring: a county gazetteer, a
+        provincial gazetteer that copied from it with small changes, and a
+        travel diary that only paraphrases:
 
         >>> from qhchina.analytics import find_shared_sequences
-        >>> docs = [list("天地玄黄宇宙洪荒"), list("天地玄黄宇宙日月盈昃")]
-        >>> find_shared_sequences(docs, n=3, min_length=5)
+        >>> county = "云栖镇在县北六十里四面皆山镇北有山曰青崖其上多松其下有泉泉水清冽可以烹茶乡人谓之玉泉"
+        >>> province = "青崖山在府城东北其上多松其下有泉泉水清冽可以烹茶土人谓之玉泉相传其水能愈目疾"
+        >>> travel = "余游云栖访玉泉泉在青崖下水甚清冽汲以烹茶味极甘"
+        >>> docs = [list(county), list(province), list(travel)]
+        >>> matches = find_shared_sequences(docs, n=4, min_length=8)
+        >>> matches[["doc_a", "doc_b", "similarity"]].round(3)
+           doc_a  doc_b  similarity
+        0      0      1       0.954
+        >>> print(matches.loc[0, "passage_a"])
+        其上多松其下有泉泉水清冽可以烹茶乡人谓之玉泉
+        >>> print(matches.loc[0, "passage_b"])
+        其上多松其下有泉泉水清冽可以烹茶土人谓之玉泉
 
-        Pre-tokenized documents:
+        The borrowed passage is found despite the changed word (乡人 → 土人); the
+        paraphrase in the travel diary is not. Require exact copies only:
+
+        >>> find_shared_sequences(docs, n=4, min_length=8, min_similarity=1.0).empty
+        True
+
+        Two borrowed passages close together, separated by a short insertion
+        (相传), are reported separately:
+
+        >>> county = county + "岁大旱泉不竭乡人以为神乃立祠于泉侧"
+        >>> province = "青崖山在府城东北其上多松其下有泉泉水清冽可以烹茶土人谓之玉泉相传岁大旱泉不竭乡人以为神立祠祀之"
+        >>> matches = find_shared_sequences([list(county), list(province)], n=4, min_length=8)
+        >>> matches[["pos_a", "pos_b", "similarity", "passage_a"]]
+           pos_a  pos_b  similarity               passage_a
+        0     20      8      0.9545  其上多松其下有泉泉水清冽可以烹茶乡人谓之玉泉
+        1     42     32      1.0000             岁大旱泉不竭乡人以为神
+
+        Results follow the order of the text. To see the closest matches first,
+        sort by similarity:
+
+        >>> matches.sort_values("similarity", ascending=False)["passage_a"].tolist()
+        ['岁大旱泉不竭乡人以为神', '其上多松其下有泉泉水清冽可以烹茶乡人谓之玉泉']
+
+        A lower ``min_similarity`` tolerates more edits, so the two are joined
+        into one longer passage:
+
+        >>> loose = find_shared_sequences([list(county), list(province)], n=4, min_length=8,
+        ...                               min_similarity=0.5)
+        >>> print(loose.loc[0, "passage_b"])
+        其上多松其下有泉泉水清冽可以烹茶土人谓之玉泉相传岁大旱泉不竭乡人以为神
+
+        Tokenized documents work the same way, with words instead of characters:
 
         >>> docs = [["天地", "玄黄", "宇宙", "洪荒", "日月", "盈昃"],
         ...         ["天地", "玄黄", "宇宙", "洪荒", "寒来", "暑往"]]
-        >>> find_shared_sequences(docs, n=2, min_length=3)
+        >>> find_shared_sequences(docs, n=2, min_length=3)[["length", "passage_a"]]
+           length passage_a
+        0       4  天地玄黄宇宙洪荒
     """
     output_mode, output_path = _resolve_tabular_output(output)
 
@@ -255,7 +308,8 @@ def find_shared_sequences(
                 'passage_b': ''.join(docs[db][pb_start:pb_start + p['len_b']]),
             })
 
-    results.sort(key=lambda r: (-r['similarity'], -r['length']))
+    # Reading order: by document pair, then by position in the text.
+    results.sort(key=lambda r: (r['doc_a'], r['doc_b'], r['pos_a'], r['pos_b']))
 
     if output_mode == "list":
         return results

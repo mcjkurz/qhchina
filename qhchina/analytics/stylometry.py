@@ -129,6 +129,15 @@ def burrows_delta(vec_a: np.ndarray, vec_b: np.ndarray) -> float:
     Reference:
         Burrows, J. (2002). "Delta: A measure of stylistic difference and a guide
         to likely authorship." Literary and Linguistic Computing, 17(3), 267-287.
+
+    Example:
+        >>> import numpy as np
+        >>> from qhchina.analytics.stylometry import burrows_delta
+        >>> # z-scores of the five most frequent words in two texts
+        >>> text_a = np.array([1.3, 0.2, -0.5, 0.8, -1.1])
+        >>> text_b = np.array([0.9, -0.4, -0.3, 1.0, -0.6])
+        >>> print(round(burrows_delta(text_a, text_b), 3))
+        0.38
     """
     return np.mean(np.abs(vec_a - vec_b))
 
@@ -143,6 +152,14 @@ def manhattan_distance(vec_a: np.ndarray, vec_b: np.ndarray) -> float:
     
     Returns:
         float: Sum of absolute differences between corresponding elements.
+
+    Example:
+        >>> import numpy as np
+        >>> from qhchina.analytics.stylometry import manhattan_distance
+        >>> text_a = np.array([1.3, 0.2, -0.5, 0.8, -1.1])
+        >>> text_b = np.array([0.9, -0.4, -0.3, 1.0, -0.6])
+        >>> print(round(manhattan_distance(text_a, text_b), 3))
+        1.9
     """
     return np.sum(np.abs(vec_a - vec_b))
 
@@ -157,6 +174,14 @@ def euclidean_distance(vec_a: np.ndarray, vec_b: np.ndarray) -> float:
     
     Returns:
         float: Square root of sum of squared differences.
+
+    Example:
+        >>> import numpy as np
+        >>> from qhchina.analytics.stylometry import euclidean_distance
+        >>> text_a = np.array([1.3, 0.2, -0.5, 0.8, -1.1])
+        >>> text_b = np.array([0.9, -0.4, -0.3, 1.0, -0.6])
+        >>> print(round(euclidean_distance(text_a, text_b), 3))
+        0.922
     """
     return np.sqrt(np.sum((vec_a - vec_b) ** 2))
 
@@ -171,6 +196,15 @@ def eder_delta(vec_a: np.ndarray, vec_b: np.ndarray) -> float:
     Formula: $\\Delta_E = \\sqrt{\\frac{1}{n} \\sum_{i=1}^{n} (a_i - b_i)^2}$
     
     Reference: Eder, M. (2013). "Mind your corpus: systematic errors in authorship attribution"
+
+    Example:
+        >>> import numpy as np
+        >>> from qhchina.analytics.stylometry import eder_delta
+        >>> # z-scores ordered from most to least frequent word
+        >>> text_a = np.array([1.3, 0.2, -0.5, 0.8, -1.1])
+        >>> text_b = np.array([0.9, -0.4, -0.3, 1.0, -0.6])
+        >>> print(round(eder_delta(text_a, text_b), 3))
+        0.412
     """
     n = len(vec_a)
     if n == 0:
@@ -184,6 +218,11 @@ def get_relative_frequencies(items: list[str]) -> dict[str, float]:
     
     Returns:
         Dict mapping each unique item to its relative frequency (count / total)
+
+    Example:
+        >>> from qhchina.analytics.stylometry import get_relative_frequencies
+        >>> get_relative_frequencies(list("人人为我我为人人"))
+        {'人': 0.5, '为': 0.25, '我': 0.25}
     """
     if not items:
         return {}
@@ -209,6 +248,15 @@ def compute_yule_k(tokens: list[str]) -> float:
         
     Returns:
         Yule's K value (typically between 50-200 for normal texts)
+
+    Example:
+        >>> from qhchina.analytics.stylometry import compute_yule_k
+        >>> # Repetitive text: "雨" and "打在" keep coming back
+        >>> round(compute_yule_k(list("雨下了一夜雨还在下雨打在窗上雨打在瓦上")), 1)
+        664.8
+        >>> # No character repeats: the lowest possible value
+        >>> compute_yule_k(list("夜雨初歇檐角滴翠远山浮出一抹淡青晨钟渐起"))
+        0.0
     """
     if not tokens:
         return 0.0
@@ -410,28 +458,46 @@ class Stylometry:
         mode (str): Attribution mode for delta classifier:
             - 'centroid': Compare to author centroids (averaged profiles)
             - 'instance': Compare to individual text instances
-    
+
     Example:
-        from qhchina.analytics.stylometry import Stylometry
-        
-        # Prepare corpus: dict mapping author names to lists of tokenized documents
-        corpus = {
-        ...     '鲁迅': [tokens_luxun_1, tokens_luxun_2],
-        ...     '茅盾': [tokens_maodun_1, tokens_maodun_2]
+        Two invented writers describe the same mountain town: a terse chronicler
+        in Classical Chinese and a chatty storyteller in the vernacular. Each
+        text is split into characters, and the model learns both styles:
+
+        >>> from qhchina.analytics import Stylometry
+        >>> chronicler = [
+        ...     "镇北有山曰青崖其上多松其下有泉泉水清冽可以烹茶乡人谓之玉泉",
+        ...     "岁大旱泉不竭乡人以为神乃立祠于泉侧春秋祭之至今不废",
+        ...     "镇东三里为茶山其地多雾故茶味醇厚商贾争购之岁入颇丰",
+        ...     "寺在崖下创于前代后毁于火僧散而寺废唯古钟犹存其声清越",
+        ... ]
+        >>> storyteller = [
+        ...     "老周的茶馆就开在桥头每天天不亮他就把炉子生起来等着赶集的人进来喝一碗热茶",
+        ...     "那年夏天的雨下了整整一个月河水涨得老高大家都说青崖上的老松树要被冲倒了",
+        ...     "画师住进废寺的时候谁也不知道他是从哪儿来的他只说自己喜欢听那口旧钟的声音",
+        ...     "茶山上的雾一散采茶的姑娘们就唱起歌来歌声顺着山坡一直飘到镇子里",
+        ... ]
+        >>> corpus = {
+        ...     "chronicler": [list(text) for text in chronicler],
+        ...     "storyteller": [list(text) for text in storyteller],
         ... }
-        
-        # Create and fit stylometry model
-        stylo = Stylometry(n_features=100, ngram_range=(1, 2), cull=0.2)
-        stylo.fit_transform(corpus)
-        
-        # Visualize results
-        stylo.plot()  # PCA/MDS scatter plot
-        stylo.dendrogram()  # Hierarchical clustering
-        
-        # Attribute disputed text
-        author = stylo.predict_author(disputed_tokens)
-        # Or get ranked results with scores
-        results = stylo.predict(disputed_tokens, k=3)  # [(author, score), ...]
+        >>> stylo = Stylometry(n_features=30, ngram_range=(1, 2))
+        >>> stylo.fit_transform(corpus)
+
+        Attribute two unsigned passages:
+
+        >>> unsigned = list("他们说寺里那口钟到了夜里会自己响起来可是谁也没有真的听见过")
+        >>> stylo.predict_author(unsigned)
+        'storyteller'
+        >>> [(author, round(delta, 2)) for author, delta in stylo.predict(unsigned, k=2)]
+        [('storyteller', 0.65), ('chronicler', 1.35)]
+        >>> stylo.predict_author(list("崖下旧有画师居之不知其姓名或曰前朝之遗民也"))
+        'chronicler'
+
+        Visualize how the documents group:
+
+        >>> stylo.plot(method="pca")   # scatter plot of all documents
+        >>> stylo.dendrogram()         # hierarchical clustering tree
     """
     
     # Registries for extensibility
@@ -788,6 +854,27 @@ class Stylometry:
         4. Compute feature vectors for each document
         5. Apply transformation (z-score or TF-IDF)
         6. Compute author centroids (if mode='centroid')
+
+        Example:
+            Continuing the class example above: ``fit_transform`` returns ``None`` and
+            stores the fitted state on the model. Document ids are built from the author
+            name plus a running number:
+
+            >>> stylo.fit_transform(corpus)
+            >>> stylo.authors
+            ['chronicler', 'storyteller']
+            >>> stylo.document_ids[:3]
+            ['chronicler_1', 'chronicler_2', 'chronicler_3']
+            >>> len(stylo.features), stylo.features[:6]
+            (30, ['的', '茶', '泉', '山', '其', '不'])
+
+            A plain list of documents also works; ``labels`` groups them by author:
+
+            >>> docs = corpus["chronicler"] + corpus["storyteller"]
+            >>> other = Stylometry(n_features=30, ngram_range=(1, 2))
+            >>> other.fit_transform(docs, labels=["A"] * 4 + ["B"] * 4)
+            >>> other.document_ids[:2], other.document_ids[-1]
+            (['A_1', 'A_2'], 'B_4')
         """
         # Convert list input to dict format
         if isinstance(corpus, list):
@@ -985,6 +1072,16 @@ class Stylometry:
         
         Returns:
             Feature vector (numpy array)
+
+        Example:
+            Continuing the class example above, turn the unsigned passage into a vector
+            over the 30 fitted features (z-scored against the training corpus):
+
+            >>> vec = stylo.transform(unsigned)
+            >>> vec.shape
+            (30,)
+            >>> vec[:5].round(2)
+            array([ 0.06, -0.93, -0.57, -0.73, -0.73])
         """
         if not self._is_fitted:
             raise RuntimeError("Model has not been fitted. Call fit_transform() first.")
@@ -1059,6 +1156,21 @@ class Stylometry:
             List of (author, score) tuples.
             - For 'delta': score is distance (lower = more similar)
             - For 'svm': score is probability (higher = more likely)
+
+        Example:
+            Continuing the class example above. With the default delta classifier the
+            scores are distances (lower = closer):
+
+            >>> [(author, round(d, 2)) for author, d in stylo.predict(unsigned, k=2)]
+            [('storyteller', 0.65), ('chronicler', 1.35)]
+            >>> [(author, round(d, 2))
+            ...  for author, d in stylo.predict(unsigned, k=2, distance="burrows_delta")]
+            [('storyteller', 0.56), ('chronicler', 0.89)]
+
+            With ``classifier="svm"`` the scores are probabilities (higher = likelier):
+
+            >>> [(author, round(p, 2)) for author, p in stylo.predict(unsigned, k=2, classifier="svm")]
+            [('storyteller', 0.72), ('chronicler', 0.28)]
         """
         if not self._is_fitted:
             raise RuntimeError("Model has not been fitted. Call fit_transform() first.")
@@ -1170,6 +1282,23 @@ class Stylometry:
         
         Returns:
             Predicted author name (str).
+
+        Example:
+            Continuing the class example above:
+
+            >>> stylo.predict_author(unsigned)
+            'storyteller'
+            >>> stylo.predict_author(unsigned, classifier="svm")
+            'storyteller'
+
+            In ``mode="instance"``, ``k`` sets how many nearest documents vote:
+
+            >>> nearest = Stylometry(n_features=30, ngram_range=(1, 2), mode="instance")
+            >>> nearest.fit_transform(corpus)
+            >>> [author for author, _ in nearest.predict(unsigned, k=3)]
+            ['storyteller', 'storyteller', 'chronicler']
+            >>> nearest.predict_author(unsigned, k=3)
+            'storyteller'
         """
         clf = classifier if classifier is not None else self.classifier
         
@@ -1197,6 +1326,35 @@ class Stylometry:
         
         Returns:
             List of (author, confidence) tuples where confidence is 0-1, higher = more likely.
+
+        Example:
+            Continuing the class example above. For the delta classifier the distances to
+            each author are turned into scores that sum to 1 (a softmax over negative
+            distances, so even clear cases rarely approach 1.0):
+
+            >>> [(author, round(c, 2)) for author, c in stylo.predict_confidence(unsigned, k=2)]
+            [('storyteller', 0.67), ('chronicler', 0.33)]
+
+            With ``classifier="svm"`` the scores are calibrated SVM probabilities:
+
+            >>> [(author, round(c, 2))
+            ...  for author, c in stylo.predict_confidence(unsigned, k=2, classifier="svm")]
+            [('storyteller', 0.72), ('chronicler', 0.28)]
+
+            A classical-sounding line leans the other way:
+
+            >>> line = list("崖下旧有画师居之不知其姓名或曰前朝之遗民也")
+            >>> [(author, round(c, 2)) for author, c in stylo.predict_confidence(line, k=2)]
+            [('chronicler', 0.69), ('storyteller', 0.31)]
+            >>> [(author, round(c, 2))
+            ...  for author, c in stylo.predict_confidence(line, k=2, classifier="svm")]
+            [('chronicler', 0.94), ('storyteller', 0.06)]
+
+            A passage that switches register halfway through sits right on the fence:
+
+            >>> mixed = list("画师每日清晨登青崖观云其后归寺作画他说山里的雾比茶还要香")
+            >>> [(author, round(c, 2)) for author, c in stylo.predict_confidence(mixed, k=2)]
+            [('chronicler', 0.5), ('storyteller', 0.5)]
         """
         if not self._is_fitted:
             raise RuntimeError("Model has not been fitted. Call fit_transform() first.")
@@ -1551,6 +1709,16 @@ class Stylometry:
         
         Returns:
             List of (doc_id, value) tuples sorted by similarity (most similar first).
+
+        Example:
+            Continuing the class example above. Query with a list of tokens, or with a
+            fitted document id (the document itself is then left out of the results):
+
+            >>> [(doc, round(s, 2)) for doc, s in stylo.most_similar(unsigned, k=3)]
+            [('storyteller_3', 0.66), ('storyteller_1', 0.26), ('chronicler_4', 0.02)]
+            >>> [(doc, round(d, 2))
+            ...  for doc, d in stylo.most_similar("storyteller_3", k=2, return_distance=True)]
+            [('storyteller_1', 0.77), ('chronicler_4', 0.89)]
         """
         if not self._is_fitted:
             raise RuntimeError("Model has not been fitted. Call fit_transform() first.")
@@ -1594,6 +1762,19 @@ class Stylometry:
     ) -> float:
         """
         Compute the distance between two documents. Lower = more similar.
+
+        Example:
+            Continuing the class example above. Each argument may be a fitted document id
+            or a list of tokens:
+
+            >>> round(stylo.distance("chronicler_1", "chronicler_2"), 2)
+            0.98
+            >>> round(stylo.distance("chronicler_1", "storyteller_1"), 2)
+            1.51
+            >>> round(stylo.distance(unsigned, "storyteller_3"), 2)
+            0.34
+            >>> round(stylo.distance(unsigned, "storyteller_3", distance="burrows_delta"), 2)
+            0.3
         """
         if not self._is_fitted:
             raise RuntimeError("Model has not been fitted. Call fit_transform() first.")
@@ -1612,6 +1793,15 @@ class Stylometry:
     ) -> float:
         """
         Compute the similarity between two documents. Higher = more similar.
+
+        Example:
+            Continuing the class example above. For cosine, similarity is
+            ``1 - distance``; for the other metrics it is ``1 / (1 + distance)``:
+
+            >>> round(stylo.similarity(unsigned, "storyteller_3"), 2)
+            0.66
+            >>> round(stylo.similarity("chronicler_1", "chronicler_2", distance="manhattan"), 3)
+            0.026
         """
         _, metric = self._get_distance_fn(distance)
         return self._distance_to_similarity(self.distance(a, b, distance=distance), metric)
@@ -1669,6 +1859,22 @@ class Stylometry:
         
         Returns:
             (distance_matrix, labels)
+
+        Example:
+            Continuing the class example above:
+
+            >>> matrix, labels = stylo.distance_matrix()
+            >>> matrix.shape
+            (8, 8)
+            >>> labels[:2], labels[-1]
+            (['chronicler_1', 'chronicler_2'], 'storyteller_4')
+            >>> matrix[:3, :3].round(2)
+            array([[0.  , 0.98, 0.94],
+                   [0.98, 0.  , 1.13],
+                   [0.94, 1.13, 0.  ]])
+            >>> author_matrix, authors = stylo.distance_matrix(level="author", distance="burrows_delta")
+            >>> authors
+            ['chronicler', 'storyteller']
         """
         if not self._is_fitted:
             raise RuntimeError("Model has not been fitted. Call fit_transform() first.")
@@ -1693,6 +1899,19 @@ class Stylometry:
         
         Returns:
             (linkage_matrix, labels)
+
+        Example:
+            Continuing the class example above. Each row of the scipy linkage matrix is
+            ``[cluster_a, cluster_b, distance, size]``; the first merge joins
+            storyteller_1 (index 4) and storyteller_3 (index 6):
+
+            >>> Z, labels = stylo.hierarchical_clustering(method="average")
+            >>> Z.shape
+            (7, 4)
+            >>> Z[0].round(2)
+            array([4.  , 6.  , 0.77, 2.  ])
+            >>> labels[4], labels[6]
+            ('storyteller_1', 'storyteller_3')
         """
         from scipy.cluster.hierarchy import linkage
         from scipy.spatial.distance import squareform
@@ -1730,6 +1949,18 @@ class Stylometry:
         
         Returns:
             DataFrame with columns: doc_id, author, yule_k, token_count, type_count
+
+        Example:
+            Continuing the class example above:
+
+            >>> stats = stylo.vocabulary_stats()
+            >>> stats[["doc_id", "token_count", "type_count", "ttr"]].head(3).round(2)
+                     doc_id  token_count  type_count   ttr
+            0  chronicler_1           29          25  0.86
+            1  chronicler_2           25          23  0.92
+            2  chronicler_3           25          24  0.96
+            >>> stats.groupby("author")["token_count"].mean().round(1).to_dict()
+            {'chronicler': 26.2, 'storyteller': 34.5}
         """
         if not self._is_fitted:
             raise RuntimeError("Model has not been fitted. Call fit_transform() first.")
@@ -1756,6 +1987,17 @@ class Stylometry:
         Get the feature values for a specific author.
         
         Returns a DataFrame with 'feature' and 'value' columns, sorted by value descending.
+
+        Example:
+            Continuing the class example above, the storyteller's most over-used
+            features (z-scores averaged over their documents):
+
+            >>> stylo.get_author_profile("storyteller").head(4).round(2)
+               feature  value
+            0        的   0.97
+            6        来   0.72
+            7        一   0.68
+            19       就   0.55
         """
         if not self._is_fitted:
             raise RuntimeError("Model has not been fitted. Call fit_transform() first.")
@@ -1774,6 +2016,22 @@ class Stylometry:
         Get a comparison table of feature values across all fitted authors.
         
         Returns a DataFrame with one column per author plus a 'variance' column.
+
+        Example:
+            Continuing the class example above. Sorted by variance, the top rows show the
+            features that separate the two writers most: vernacular 的/来/一 against
+            classical 之/其:
+
+            >>> comparison = stylo.get_feature_comparison()
+            >>> comparison.head(5).round(2)
+               feature  chronicler  storyteller  variance
+            0        的       -0.97         0.97      1.89
+            13       之        0.77        -0.77      1.19
+            4        其        0.73        -0.73      1.06
+            6        来       -0.72         0.72      1.04
+            7        一       -0.68         0.68      0.93
+            >>> comparison.loc[comparison["chronicler"] > 0, "feature"].head(3).tolist()
+            ['之', '其', '清']
         """
         if not self._is_fitted:
             raise RuntimeError("Model has not been fitted. Call fit_transform() first.")
@@ -1845,6 +2103,16 @@ class Stylometry:
         
         Returns:
             None if show=True, otherwise (fig, ax) tuple.
+
+        Example:
+            Continuing the class example above. With ``show=False`` the figure is returned
+            for further editing instead of being displayed:
+
+            >>> fig, ax = stylo.plot(method="pca", show=False)
+            >>> ax.get_xlabel()
+            'PC1 (31.3%)'
+            >>> fig, ax = stylo.plot(method="pca", show_loadings=True, n_loadings=5, show=False)
+            >>> stylo.plot(method="mds", level="author", filename="authors_mds.png")
         """
         import matplotlib
         
@@ -2230,6 +2498,16 @@ class Stylometry:
         
         Returns:
             None if show=True, otherwise dict with 'fig', 'ax', and dendrogram data.
+
+        Example:
+            Continuing the class example above. With ``show=False`` you get scipy's
+            dendrogram data plus the figure; ``ivl`` lists the leaves from left to right:
+
+            >>> tree = stylo.dendrogram(show=False)
+            >>> tree["ivl"][:4]
+            ['storyteller_1', 'storyteller_3', 'chronicler_3', 'storyteller_4']
+            >>> tree["fig"].savefig("tree.png")
+            >>> stylo.dendrogram(method="ward", distance="euclidean", color_mode="branches")
         """
         from scipy.cluster.hierarchy import dendrogram as scipy_dendrogram
         

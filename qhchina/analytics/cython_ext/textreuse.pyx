@@ -194,13 +194,22 @@ def merge_and_verify(int32_t[::1] seeds_pos_a, int32_t[::1] seeds_pos_b,
                      int32_t[::1] tokens_a, int32_t[::1] tokens_b,
                      int n, int max_gap, int max_distance):
     """
-    Merge nearby seed matches and verify with banded edit distance.
+    Chain nearby seed matches into passages and verify with banded edit distance.
 
-    Seeds are grouped by diagonal offset ``pos_a - pos_b`` so that
-    seeds from different alignment regions (common in large documents)
-    cannot interfere with each other during merging.  Within each
-    diagonal band, consecutive seeds are merged when the gap in
-    ``pos_a`` does not exceed *max_gap*.
+    Seeds are visited in ``(pos_a, pos_b)`` order.  A seed may extend a
+    chain when it lies after the chain's last seed in both documents, at
+    most *max_gap* further on in document A, and on a diagonal
+    (``pos_a - pos_b``) at most *max_gap* away from it.  Seeds sharing a
+    ``pos_a`` are matched to open chains greedily, closest diagonal first,
+    so separate alignment regions (common in large documents) stay apart.
+
+    Each chain spans ``[first seed, last seed + n)`` in both documents and
+    is verified with banded edit distance.  A chain that fails is split at
+    its widest gap between consecutive seeds and each part is verified on
+    its own, recursively, so a valid passage is not lost because a nearby
+    partial match was chained to it.
+
+    Must give the same results as ``qhchina.analytics._textreuse_py.merge_and_verify``.
 
     Parameters
     ----------
@@ -212,99 +221,231 @@ def merge_and_verify(int32_t[::1] seeds_pos_a, int32_t[::1] seeds_pos_b,
         N-gram size used for seeding. Each seed covers positions
         [pos, pos+n), so passage length is (end - start + n).
     max_gap : int
-        Maximum gap between consecutive seeds to merge into one passage,
-        and maximum diagonal offset difference within a band.
+        Maximum advance in ``pos_a`` between consecutive seeds of a chain,
+        and maximum diagonal offset difference between them.
     max_distance : int
         Maximum edit distance (band width) for verification.
 
     Returns
     -------
     list of dict
-        Each dict has keys: 'pos_a', 'pos_b', 'len_a', 'len_b', 'distance'.
-        Only passages with distance <= max_distance are returned.
+        Each dict has keys: 'pos_a', 'pos_b', 'len_a', 'len_b', 'distance',
+        sorted by ``(pos_a, pos_b)``.  Only passages with
+        distance <= max_distance are returned.
     """
     cdef Py_ssize_t n_seeds = seeds_pos_a.shape[0]
     if n_seeds == 0:
         return []
 
-    # Sort seeds by (diagonal, pos_a) so seeds from the same alignment
-    # region are adjacent.  diagonal = pos_a - pos_b.
-    diag_np = np.asarray(seeds_pos_a).astype(np.int64) - np.asarray(seeds_pos_b).astype(np.int64)
-    order_np = np.lexsort((np.asarray(seeds_pos_a), diag_np))
+    # Seeds in (pos_a, pos_b) order.
+    order_np = np.lexsort((np.asarray(seeds_pos_b), np.asarray(seeds_pos_a)))
+    sa_np = np.ascontiguousarray(np.asarray(seeds_pos_a)[order_np], dtype=np.int32)
+    sb_np = np.ascontiguousarray(np.asarray(seeds_pos_b)[order_np], dtype=np.int32)
+    cdef int32_t[::1] sa = sa_np
+    cdef int32_t[::1] sb = sb_np
 
-    cdef int64_t[::1] diag = diag_np
-    cdef int64_t[::1] order = order_np.astype(np.int64)
+    # Chains as linked lists over sorted seed indices.  Open chains are
+    # indexed by the diagonal of their last seed, so each seed only looks
+    # at the 2 * max_gap + 1 diagonals around its own.
+    next_np = np.full(n_seeds, -1, dtype=np.int64)
+    head_np = np.empty(n_seeds, dtype=np.int64)
+    tail_np = np.empty(n_seeds, dtype=np.int64)
+    chain_of_np = np.empty(n_seeds, dtype=np.int64)
+    taken_np = np.zeros(n_seeds, dtype=np.uint8)
+    cdef int64_t[::1] next_seed = next_np
+    cdef int64_t[::1] chain_head = head_np     # chain id -> first seed index
+    cdef int64_t[::1] chain_tail = tail_np     # chain id -> last seed index
+    cdef int64_t[::1] chain_of = chain_of_np   # seed index -> chain id
+    cdef unsigned char[::1] seed_taken = taken_np
+    cdef Py_ssize_t n_chains = 0
+    cdef dict by_diag = {}         # diagonal -> ids of open chains ending there
+    cdef list ids, kept, candidates
+    cdef set chain_taken
 
-    cdef list passages = []
-    cdef Py_ssize_t i, idx, prev_idx
-    cdef int32_t start_a, start_b, end_a, end_b, cur_a, cur_b
+    cdef Py_ssize_t i = 0, j, si, g, tail, cid, k, lo_k, hi_k, mid
+    cdef Py_ssize_t prev_start = 0, prev_end = 0
+    cdef int32_t a, b, end_a, end_b, prev_a = -1
+    cdef int64_t diag, d, ddiff, last_sweep = 0
+    cdef bint swept = False, any_left
 
-    prev_idx = <Py_ssize_t>order[0]
-    start_a = seeds_pos_a[prev_idx]
-    start_b = seeds_pos_b[prev_idx]
-    end_a = start_a
-    end_b = start_b
+    while i < n_seeds:
+        a = sa[i]
+        j = i
+        while j < n_seeds and sa[j] == a:
+            j += 1
+        g = j - i
 
-    for i in range(1, n_seeds):
-        idx = <Py_ssize_t>order[i]
-        cur_a = seeds_pos_a[idx]
-        cur_b = seeds_pos_b[idx]
+        # Drop chains that can no longer be extended (amortised sweep).
+        if not swept or a - last_sweep > max_gap:
+            for key in list(by_diag):
+                kept = []
+                for cid in <list>by_diag[key]:
+                    if a - sa[chain_tail[cid]] <= max_gap:
+                        kept.append(cid)
+                if kept:
+                    by_diag[key] = kept
+                else:
+                    del by_diag[key]
+            last_sweep = a
+            swept = True
 
-        # New diagonal band — different alignment region
-        if diag[idx] - diag[prev_idx] > max_gap or diag[prev_idx] - diag[idx] > max_gap:
-            passages.append((start_a, start_b, end_a, end_b))
-            start_a = cur_a
-            start_b = cur_b
-            end_a = cur_a
-            end_b = cur_b
-        # Same diagonal band — check pos_a gap
-        elif cur_a - end_a > max_gap:
-            passages.append((start_a, start_b, end_a, end_b))
-            start_a = cur_a
-            start_b = cur_b
-            end_a = cur_a
-            end_b = cur_b
-        else:
-            end_a = cur_a
-            end_b = cur_b
+        # Fast path: a seed whose chain ends at (a - 1, b - 1) continues it.
+        # That pairing (diagonal difference 0, latest possible end) is the
+        # one the greedy matching below would pick first, and no other seed
+        # can claim that chain with the same key, so taking it up front
+        # gives identical results.  The diagonal is unchanged, so by_diag
+        # needs no update.
+        any_left = False
+        chain_taken = set()
+        for si in range(g):
+            seed_taken[i + si] = 0
+            if prev_a == a - 1:
+                b = sb[i + si] - 1
+                lo_k = prev_start
+                hi_k = prev_end
+                while lo_k < hi_k:
+                    mid = (lo_k + hi_k) >> 1
+                    if sb[mid] < b:
+                        lo_k = mid + 1
+                    else:
+                        hi_k = mid
+                if lo_k < prev_end and sb[lo_k] == b:
+                    k = lo_k
+                    cid = chain_of[k]
+                    if chain_tail[cid] == k:
+                        next_seed[k] = i + si
+                        chain_tail[cid] = i + si
+                        chain_of[i + si] = cid
+                        seed_taken[i + si] = 1
+                        chain_taken.add(cid)
+                        continue
+            any_left = True
 
-        prev_idx = idx
+        if any_left:
+            candidates = []
+            for si in range(g):
+                if seed_taken[i + si]:
+                    continue
+                b = sb[i + si]
+                diag = <int64_t>a - b
+                for d in range(diag - max_gap, diag + max_gap + 1):
+                    ids = by_diag.get(d)
+                    if ids is None:
+                        continue
+                    for cid in ids:
+                        if cid in chain_taken:
+                            continue
+                        tail = chain_tail[cid]
+                        end_a = sa[tail]
+                        end_b = sb[tail]
+                        if a - end_a > max_gap or b <= end_b:
+                            continue
+                        ddiff = diag - d
+                        if ddiff < 0:
+                            ddiff = -ddiff
+                        candidates.append((ddiff, -end_a, b, cid, si))
+            candidates.sort()
 
-    passages.append((start_a, start_b, end_a, end_b))
+            for cand in candidates:
+                cid = cand[3]
+                si = cand[4]
+                if seed_taken[i + si] or cid in chain_taken:
+                    continue
+                seed_taken[i + si] = 1
+                chain_taken.add(cid)
+                tail = chain_tail[cid]
+                (<list>by_diag[<int64_t>sa[tail] - sb[tail]]).remove(cid)
+                next_seed[tail] = i + si
+                chain_tail[cid] = i + si
+                chain_of[i + si] = cid
+                diag = <int64_t>a - sb[i + si]
+                ids = by_diag.get(diag)
+                if ids is None:
+                    by_diag[diag] = [cid]
+                else:
+                    ids.append(cid)
 
-    # Verify each passage with banded edit distance.
-    # The passage spans exactly [start, end + n) — the region covered by
-    # the merged seeds.
-    cdef list results = []
-    cdef int32_t pa, pb, ea, eb
+            for si in range(g):
+                if not seed_taken[i + si]:
+                    cid = n_chains
+                    n_chains += 1
+                    chain_head[cid] = i + si
+                    chain_tail[cid] = i + si
+                    chain_of[i + si] = cid
+                    diag = <int64_t>a - sb[i + si]
+                    ids = by_diag.get(diag)
+                    if ids is None:
+                        by_diag[diag] = [cid]
+                    else:
+                        ids.append(cid)
+
+        prev_a = a
+        prev_start = i
+        prev_end = j
+        i = j
+
+    # Verify each chain; split failing chains at their widest gap.
+    members_np = np.empty(n_seeds, dtype=np.int64)
+    cdef int64_t[::1] members = members_np
+    cdef Py_ssize_t m, lo, hi, split
+    cdef int64_t s
+    cdef int32_t pa, pb, gap, widest
     cdef Py_ssize_t len_a_val, len_b_val
     cdef int dist
+    cdef list stack
+    cdef list results = []
 
-    for (pa, pb, ea, eb) in passages:
-        len_a_val = <Py_ssize_t>(ea - pa + n)
-        len_b_val = <Py_ssize_t>(eb - pb + n)
+    for cid in range(n_chains):
+        m = 0
+        s = chain_head[cid]
+        while s != -1:
+            members[m] = s
+            m += 1
+            s = next_seed[<Py_ssize_t>s]
 
-        if pa + len_a_val > tokens_a.shape[0]:
-            len_a_val = tokens_a.shape[0] - pa
-        if pb + len_b_val > tokens_b.shape[0]:
-            len_b_val = tokens_b.shape[0] - pb
+        stack = [(0, m - 1)]
+        while stack:
+            lo, hi = stack.pop()
+            pa = sa[members[lo]]
+            pb = sb[members[lo]]
+            len_a_val = <Py_ssize_t>(sa[members[hi]] - pa + n)
+            len_b_val = <Py_ssize_t>(sb[members[hi]] - pb + n)
+            if pa + len_a_val > tokens_a.shape[0]:
+                len_a_val = tokens_a.shape[0] - pa
+            if pb + len_b_val > tokens_b.shape[0]:
+                len_b_val = tokens_b.shape[0] - pb
+            if len_a_val <= 0 or len_b_val <= 0:
+                continue
 
-        if len_a_val <= 0 or len_b_val <= 0:
-            continue
+            dist = _banded_edit_distance(tokens_a, pa, len_a_val,
+                                         tokens_b, pb, len_b_val,
+                                         max_distance)
+            if dist <= max_distance:
+                results.append({
+                    'pos_a': int(pa),
+                    'pos_b': int(pb),
+                    'len_a': int(len_a_val),
+                    'len_b': int(len_b_val),
+                    'distance': dist,
+                })
+                continue
 
-        dist = _banded_edit_distance(tokens_a, pa, len_a_val,
-                                     tokens_b, pb, len_b_val,
-                                     max_distance)
+            # Split at the widest gap (first one on ties); a chain without
+            # gaps is an exact match and cannot fail.
+            split = -1
+            widest = 1
+            for k in range(lo, hi):
+                gap = sa[members[k + 1]] - sa[members[k]]
+                if sb[members[k + 1]] - sb[members[k]] > gap:
+                    gap = sb[members[k + 1]] - sb[members[k]]
+                if gap > widest:
+                    split = k
+                    widest = gap
+            if split >= 0:
+                stack.append((split + 1, hi))
+                stack.append((lo, split))
 
-        if dist <= max_distance:
-            results.append({
-                'pos_a': int(pa),
-                'pos_b': int(pb),
-                'len_a': int(len_a_val),
-                'len_b': int(len_b_val),
-                'distance': dist,
-            })
-
+    results.sort(key=lambda p: (p['pos_a'], p['pos_b']))
     return results
 
 

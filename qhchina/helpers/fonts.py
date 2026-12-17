@@ -54,6 +54,11 @@ def get_cache_dir() -> Path:
     
     Returns:
         Path to ~/.cache/qhchina/fonts/
+
+    Example:
+        >>> from qhchina.helpers import get_cache_dir
+        >>> get_cache_dir()
+        PosixPath('/Users/you/.cache/qhchina/fonts')
     """
     return _CACHE_DIR
 
@@ -401,6 +406,13 @@ def list_cached_fonts() -> list[dict]:
         [{'file': 'NotoSansTCSC-Regular.otf', 'font_name': 'Noto Sans CJK TC', 
           'path': '/Users/.../.cache/qhchina/fonts/NotoSansTCSC-Regular.otf', 
           'size_mb': 16.5}, ...]
+
+    Example:
+        >>> from qhchina.helpers import list_cached_fonts
+        >>> for font in list_cached_fonts():
+        ...     print(font["font_name"], font["size_mb"])
+        Noto Serif TC 7.6
+        Noto Sans CJK TC 16.5
     """
     if not _CACHE_DIR.exists():
         return []

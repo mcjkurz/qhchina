@@ -89,6 +89,27 @@ class GloVe(Word2Vec):
         * Vectors returned by ``get_vector`` and ``most_similar`` come from
           either ``(W + W_tilde) / 2`` (default) or ``W`` only when
           ``combine_vectors=False``.
+
+    Example:
+        A toy corpus where people in the same trade (tea, river, academy)
+        appear in similar contexts. Real corpora need far more text:
+
+        >>> from qhchina.analytics import GloVe
+        >>> sentences = [
+        ...     ["茶农", "上山", "采", "新茶"], ["茶商", "下山", "买", "新茶"],
+        ...     ["船夫", "过河", "运", "粮食"], ["渔夫", "过河", "运", "鲜鱼"],
+        ...     ["学生", "进", "书院", "读书"], ["先生", "进", "书院", "讲学"],
+        ... ] * 50
+        >>> model = GloVe(sentences, vector_size=20, window=3, min_word_count=1, epochs=30, seed=1)
+        >>> loss = model.train()      # returns the training loss
+        >>> round(model.similarity("茶农", "茶商"), 2)
+        0.84
+        >>> round(model.similarity("茶农", "先生"), 2)
+        0.14
+        >>> model.get_vector("新茶").shape
+        (20,)
+        >>> model.save("glove_model.pkl")
+        >>> model = GloVe.load("glove_model.pkl")
     """
 
     def __init__(
@@ -560,6 +581,24 @@ class GloVe(Word2Vec):
 
         Returns:
             Average epoch loss when ``calculate_loss=True``; otherwise ``None``.
+
+        Example:
+            Continuing the class example above, ``train()`` returns the average
+            loss over the epochs. A model loaded from disk keeps no corpus, so pass
+            the sentences again to continue training:
+
+            >>> loss = model.train(sentences, epochs=10)
+            >>> loss > 0
+            True
+
+            For corpora too large for an in-memory co-occurrence matrix, use
+            ``mode="disk"``:
+
+            >>> disk_model = GloVe(sentences, vector_size=20, window=3, min_word_count=1,
+            ...                    epochs=30, seed=1, mode="disk")
+            >>> loss = disk_model.train()
+            >>> round(disk_model.similarity("茶农", "茶商"), 2)
+            0.85
         """
         if sentences is None:
             sentences = self._sentences
@@ -676,6 +715,28 @@ class GloVe(Word2Vec):
         return avg_loss if self.calculate_loss else None
 
     def similarity(self, word1: str, word2: str, cross_space: bool = False) -> float:
+        """
+        Calculate cosine similarity between two words.
+
+        Args:
+            word1: First word (always from ``W``).
+            word2: Second word (from ``W``, or ``W_prime`` when ``cross_space=True``).
+            cross_space: If True, compare ``W[word1]`` with ``W_prime[word2]``.
+
+        Returns:
+            Cosine similarity between the two words (float between -1 and 1).
+
+        Raises:
+            KeyError: If either word is not in the vocabulary.
+
+        Example:
+            Continuing the class example above:
+
+            >>> round(model.similarity("茶农", "茶商"), 2)
+            0.84
+            >>> round(model.similarity("茶农", "新茶", cross_space=True), 2)
+            0.95
+        """
         if word1 not in self.vocab:
             raise KeyError(f"Word '{word1}' not found in vocabulary")
         if word2 not in self.vocab:
@@ -690,6 +751,14 @@ class GloVe(Word2Vec):
 
         Stores model configuration, vocabulary statistics, trainable parameters,
         and AdaGrad state so training can continue after ``load()``.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.save("glove_model.pkl")
+            >>> loaded = GloVe.load("glove_model.pkl")
+            >>> loaded.similarity("茶农", "茶商") == model.similarity("茶农", "茶商")
+            True
         """
         model_data = {
             "model_type": "glove",
@@ -736,6 +805,16 @@ class GloVe(Word2Vec):
 
         Raises:
             ValueError: if ``model_type`` in the file is not ``"glove"``.
+
+        Example:
+            Continuing the class example above. The AdaGrad state is restored, so a
+            loaded model can keep training when given the corpus again:
+
+            >>> model.save("glove_model.pkl")
+            >>> loaded = GloVe.load("glove_model.pkl")
+            >>> round(loaded.similarity("茶农", "茶商"), 2)
+            0.84
+            >>> loss = loaded.train(sentences, epochs=5)
         """
         with open(path, "rb") as handle:
             model_data = pickle.load(handle)

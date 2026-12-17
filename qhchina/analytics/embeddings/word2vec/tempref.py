@@ -153,7 +153,7 @@ class TempRefWord2Vec(Word2Vec):
     
     Interpreting Results:
         ``most_similar()`` on temporal variants (e.g., "民_宋") might return
-        suboptimal results given that temporal variants are only trained on period-specificsubsets of data.
+        suboptimal results given that temporal variants are only trained on period-specific subsets of data.
         Use ``calculate_semantic_change()`` instead, which compares similarity shifts
         across periods to reveal genuine semantic drift.
     
@@ -176,44 +176,51 @@ class TempRefWord2Vec(Word2Vec):
             - verbose (bool): Log progress (default: False)
             
             Note: sg must be 1 (Skip-gram).
-    
+
     Example:
-        # Using in-memory sentences:
-        from qhchina.analytics import TempRefWord2Vec
-        
-        # Tokenized sentences from 宋史 and 明史 (untagged)
-        song_sentences = [["太祖", "建隆", "元年", "正月"], ["民", "安", "其", "业"]]
-        ming_sentences = [["太祖", "洪武", "元年", "春"], ["民", "困", "于", "役"]]
-        
-        model = TempRefWord2Vec(
-            sentences={"宋": song_sentences, "明": ming_sentences},
-            targets=["民", "太祖"],
-            vector_size=100,
-            sg=1
-        )
-        model.train(epochs=5)
-        
-        # Streaming from text files:
-        from qhchina.analytics import TempRefWord2Vec, LineSentenceFile
-        
-        model = TempRefWord2Vec(
-            sentences={
-                "宋": LineSentenceFile("songshi.txt"),
-                "明": LineSentenceFile("mingshi.txt"),
-            },
-            targets=["民", "太祖"],
-            vector_size=100,
-            sg=1
-        )
-        model.train(epochs=5)
-        
-        # Analyze semantic change
-        changes = model.calculate_semantic_change("民")
-        
-        # most_similar on temporal variants is available, however each variant
-        # has been only trained on a period-specific subset of data
-        model.most_similar("民_宋")
-        model.most_similar("民_明")
+        Two invented corpora from the fictional town of 云栖镇, one per period.
+        Tea moves from the teahouse into the export trade, boats from sails to
+        steam, and the academy from the classics to mathematics:
+
+        >>> from qhchina.analytics import TempRefWord2Vec
+        >>> qing = [
+        ...     ["茶馆", "里", "说书", "人", "喝", "茶"],
+        ...     ["掌柜", "泡", "茶", "招待", "乡绅"],
+        ...     ["船家", "摇橹", "撑", "船", "过江"],
+        ...     ["船", "扬帆", "运", "米", "到", "码头"],
+        ...     ["秀才", "在", "书院", "读", "经义"],
+        ...     ["先生", "在", "书院", "讲", "经义"],
+        ...     ["洋行", "在", "码头", "收购", "生丝"],
+        ... ] * 50
+        >>> minguo = [
+        ...     ["洋行", "收购", "茶", "出口"],
+        ...     ["茶厂", "用", "机器", "制", "茶"],
+        ...     ["船", "烧", "煤", "鸣", "汽笛"],
+        ...     ["轮船", "公司", "的", "船", "运", "洋货", "到", "码头"],
+        ...     ["学生", "在", "书院", "学", "算学"],
+        ...     ["先生", "在", "书院", "讲", "算学"],
+        ...     ["茶馆", "里", "说书", "讲", "新闻"],
+        ... ] * 50
+        >>> model = TempRefWord2Vec(
+        ...     sentences={"清末": qing, "民国": minguo},
+        ...     targets=["茶", "船", "书院"],
+        ...     vector_size=20, window=2, min_word_count=1,
+        ...     sample=0, alpha=0.05, epochs=30, seed=42,
+        ... )
+        >>> loss = model.train()
+
+        Each target gets one variant per period, e.g. ``茶_清末`` and ``茶_民国``:
+
+        >>> round(model.similarity("茶_清末", "茶_民国"), 2)
+        0.16
+        >>> changes = model.calculate_semantic_change("茶")
+        >>> [word for word, _ in changes["清末_to_民国"][:3]]     # moved towards
+        ['码头', '洋行', '先生']
+        >>> [word for word, _ in changes["清末_to_民国"][-3:]]    # moved away from
+        ['到', '讲', '说书']
+
+        For large corpora, pass ``LineSentenceFile`` objects instead of lists, e.g.
+        ``{"宋": LineSentenceFile("songshi.txt"), "明": LineSentenceFile("mingshi.txt")}``.
     """
 
     def __init__(
@@ -457,6 +464,16 @@ class TempRefWord2Vec(Word2Vec):
         Args:
             sentences: Ignored. TempRefWord2Vec uses internal corpora instead.
                 Accepted for API compatibility with the parent class.
+
+        Example:
+            Continuing the class example above, ``train()`` builds the vocabulary
+            automatically; call ``build_vocab`` yourself to inspect it first:
+
+            >>> fresh = TempRefWord2Vec({"清末": qing, "民国": minguo}, targets=["茶"],
+            ...                         min_word_count=1, epochs=1)
+            >>> fresh.build_vocab()
+            >>> "茶_清末" in fresh.vocab, "茶_民国" in fresh.vocab, "茶" in fresh.vocab
+            (True, True, True)
         """
         self._count_words()
         self._filter_and_map_vocab()
@@ -758,6 +775,20 @@ class TempRefWord2Vec(Word2Vec):
 
         Returns:
             Final loss value if calculate_loss is True, None otherwise.
+
+        Example:
+            Continuing the class example above, train for five more epochs
+            (the learning rate is reset to ``alpha`` first):
+
+            >>> loss = model.train(epochs=5)
+            >>> loss > 0
+            True
+
+            A model loaded from disk keeps no corpora, so pass them again:
+
+            >>> model.save("tempref_model.pkl")
+            >>> loaded = TempRefWord2Vec.load("tempref_model.pkl")
+            >>> loss = loaded.train({"清末": qing, "民国": minguo}, epochs=5)
         """
         self._set_training_corpora(sentences)
         run_epochs = self.epochs if epochs is None else epochs
@@ -901,6 +932,12 @@ class TempRefWord2Vec(Word2Vec):
         
         Returns:
             List of target words that were specified during model initialization.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.get_available_targets()
+            ['茶', '船', '书院']
         """
         return self.targets.copy()
 
@@ -910,6 +947,12 @@ class TempRefWord2Vec(Word2Vec):
         
         Returns:
             List of time period labels that were specified during model initialization.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.get_time_labels()
+            ['清末', '民国']
         """
         return self.labels.copy()
     
@@ -926,6 +969,17 @@ class TempRefWord2Vec(Word2Vec):
             
         Raises:
             ValueError: If the specified period is not found in the model.
+
+        Example:
+            Continuing the class example above. Target words are counted under
+            their period variant:
+
+            >>> counts = model.get_period_vocab_counts()
+            >>> list(counts)
+            ['清末', '民国']
+            >>> qing_counts = model.get_period_vocab_counts("清末")
+            >>> qing_counts["茶_清末"], qing_counts["码头"]
+            (100, 100)
         """
         if period is None:
             return self.period_vocab_counts.copy()
@@ -949,6 +1003,14 @@ class TempRefWord2Vec(Word2Vec):
         
         Args:
             path (str): Path to save the model file.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.save("tempref_model.pkl")
+            >>> loaded = TempRefWord2Vec.load("tempref_model.pkl")
+            >>> loaded.get_available_targets()
+            ['茶', '船', '书院']
         """
         # Get the base model data from parent class
         model_data = {
@@ -1023,6 +1085,16 @@ class TempRefWord2Vec(Word2Vec):
         
         Raises:
             ValueError: If the file doesn't contain TempRefWord2Vec data.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.save("tempref_model.pkl")
+            >>> loaded = TempRefWord2Vec.load("tempref_model.pkl")
+            >>> loaded.get_time_labels()
+            ['清末', '民国']
+            >>> loaded.similarity("茶_清末", "茶_民国") == model.similarity("茶_清末", "茶_民国")
+            True
         """
         with open(path, 'rb') as f:
             model_data = pickle.load(f)
@@ -1118,6 +1190,14 @@ class TempRefWord2Vec(Word2Vec):
         
         Raises:
             NotImplementedError: Always raised.
+
+        Example:
+            Continuing the class example above:
+
+            >>> model.export("tempref_vectors.bin")
+            Traceback (most recent call last):
+                ...
+            NotImplementedError: export() is not supported for TempRefWord2Vec. ...
         """
         raise NotImplementedError(
             "export() is not supported for TempRefWord2Vec. "
@@ -1137,6 +1217,13 @@ class TempRefWord2Vec(Word2Vec):
         
         Raises:
             NotImplementedError: Always raised.
+
+        Example:
+            >>> from qhchina.analytics import TempRefWord2Vec
+            >>> TempRefWord2Vec.load_vectors("vectors.bin")
+            Traceback (most recent call last):
+                ...
+            NotImplementedError: load_vectors() is not supported for TempRefWord2Vec. ...
         """
         raise NotImplementedError(
             "load_vectors() is not supported for TempRefWord2Vec. "
